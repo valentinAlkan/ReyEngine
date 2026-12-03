@@ -16,7 +16,7 @@ namespace ReyEngine {
    protected:
       static constexpr float DEFAULT_SEPARATION = 5;
       void render2D(RenderContext&) const override {
-         drawLine(_visual, theme->foreground.linethick, theme->foreground.colorPrimary);
+         drawLine(_visual, theme->metrics.borderWidth, theme->palette.border);
       }
       void _init() override {
          _calculateSize();

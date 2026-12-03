@@ -282,14 +282,15 @@ void RichTextEditor::drawSelection(const std::vector<VisualLine>& lines, float l
       //rows the selection continues past extend a little to signal the wrap/newline
       if (row != rowHi) x1 += measureText(" ", font).x;
       float y = TEXT_MARGIN + row * lh - _scroll.offsetY(); //shift by the scroll offset
-      drawRectangle({{x0, y}, {x1 - x0, lh}}, theme->foreground.colorHighlight);
+      drawRectangle({{x0, y}, {x1 - x0, lh}}, theme->palette.selection);
    }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void RichTextEditor::render2D(RenderContext&) const {
    const bool disabled = !getIsEnabled();
-   drawRectangle(getSizeRect(), disabled ? theme->background.colorDisabled : theme->background.colorTertiary);
+   const auto& palette = theme->palette;
+   theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
 
    const auto& text = getText().str();
    const auto& font = theme->font;
@@ -313,7 +314,7 @@ void RichTextEditor::render2D(RenderContext&) const {
             const auto& vl = lines[row];
             if (vl.end > vl.start) {
                std::string line = text.substr(vl.start, vl.end - vl.start);
-               drawText(line, {TEXT_MARGIN, y}, font, font->color, font->size, font->spacing);
+               drawText(line, {TEXT_MARGIN, y}, font, disabled ? palette.textDisabled : palette.text, font->size, font->spacing);
             }
          }
       }
@@ -325,11 +326,13 @@ void RichTextEditor::render2D(RenderContext&) const {
          std::string upToCaret = text.substr(lines[row].start, col);
          float caretX = TEXT_MARGIN + measureText(upToCaret, font).x;
          float caretY = TEXT_MARGIN + row * lh - offsetY;
-         drawLine({{caretX, caretY}, {caretX, caretY + lh}}, 2, font->color);
+         drawLine({{caretX, caretY}, {caretX, caretY + lh}}, 1, palette.text);
       }
    }
 
-   drawRectangleLines(getSizeRect(), 1.0, theme->background.colorPrimary);
+   if (disabled) return;
+   if (_edit.isEditing()) theme->drawFocusRing(getSizeRect());
+   else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

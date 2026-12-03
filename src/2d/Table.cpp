@@ -11,7 +11,7 @@ void Internal::TableViewWidget::render2D(RenderContext&) const {
     if (_showVeritcalSeparators) _lines.push_back(&_vlines);
     for (const auto& lines : _lines){
         for (const auto& line : *lines) {
-            drawLine(line, 1.0, theme->background.colorSecondary);
+            drawLine(line, 1.0, theme->palette.border);
         }
     }
     for (const auto& [x, items] : _data) {

@@ -77,39 +77,29 @@ void Button::click() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Button::_render2D() const {
-    static constexpr int SEGMENTS = 10;
-    static constexpr int THICKNESS = 2;
-    ColorRGBA backgroundColor;
-    ColorRGBA textColor;
-    if (getIsEnabled()) {
-       backgroundColor = theme->background.colorPrimary;
-       textColor = theme->font->color;
-       if (_drawState == DrawState::DOWN) {
-          backgroundColor = theme->background.colorActive1;
-       } else if (_drawState == DrawState::DOWN_PRESS) {
-          backgroundColor = theme->background.colorActive2;
-       }
-       if (isHovered()){
-          backgroundColor = theme->background.colorHighlight;
-       }
-    } else {
-       backgroundColor = theme->background.colorDisabled;
-       textColor = theme->foreground.colorDisabled;
-    }
-    auto size = getSizeRect().embiggen(-THICKNESS);
-    drawRectangleRounded(size, theme->outline.roundness, SEGMENTS, backgroundColor);
-    drawRectangleRoundedLines(size, theme->outline.roundness, SEGMENTS, THICKNESS, COLORS::black);
-    if (_drawState == DrawState::DOWN) {
-       drawRectangleRoundedLines(size.embiggen(-1), theme->outline.roundness, SEGMENTS, 1.0, COLORS::lightGray);
-    } else if (_drawState == DrawState::DOWN_PRESS){
-       drawRectangleRoundedLines(size.embiggen(-1), theme->outline.roundness, SEGMENTS, 1.0, COLORS::gray);
-    } else {
-       drawRectangleRoundedLines(size.embiggen(-1), theme->outline.roundness, SEGMENTS, 1.0, COLORS::white);
-    }
-    drawTextCentered(text, getSizeRect().center(), *theme->font, textColor, theme->font->size, theme->font->spacing);
-    if (isFocused()){
-       drawDashedRectangleLines(getSizeRect().embiggen(-3), 5, 5, theme->foreground.colorSecondary);
-    }
+   const auto& palette = theme->palette;
+   ColorRGBA fill = palette.control;
+   ColorRGBA border = palette.border;
+   ColorRGBA textColor = palette.text;
+   if (!getIsEnabled()) {
+      fill = palette.disabledFill;
+      textColor = palette.textDisabled;
+   } else if (_drawState == DrawState::DOWN_PRESS) {
+      fill = palette.controlActive;
+      border = palette.borderStrong;
+   } else if (_drawState == DrawState::DOWN) {
+      //toggled on
+      fill = isHovered() ? palette.accentHover : palette.accent;
+      border = palette.accentHover;
+      textColor = palette.onAccent;
+   } else if (isHovered()) {
+      fill = palette.controlHover;
+      border = palette.borderStrong;
+   }
+   auto rect = getSizeRect();
+   theme->drawBox(rect, fill, border);
+   if (isFocused()) theme->drawFocusRing(rect);
+   drawTextCentered(text, rect.center(), *theme->font, textColor, theme->font->size, theme->font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -143,28 +133,29 @@ void PushButton::_on_up_publish(bool mouseEscaped) {
 /////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
 void CheckBox::render2D(RenderContext&) const {
-   if (getIsEnabled()){
-      drawRectangle(_box, theme->background.colorTertiary);
+   const auto& palette = theme->palette;
+   if (!getIsEnabled()) {
+      theme->drawBox(_box, palette.disabledFill, palette.border, 3);
+   } else if (getDown()) {
+      theme->drawBox(_box, isHovered() ? palette.accentHover : palette.accent, palette.accentHover, 3);
+      //the check mark
+      auto at = [&](float x, float y){return Pos<float>(_box.x + _box.width * x, _box.y + _box.height * y);};
+      drawLine({at(0.25, 0.52), at(0.44, 0.71)}, 2.0, palette.onAccent);
+      drawLine({at(0.44, 0.71), at(0.77, 0.31)}, 2.0, palette.onAccent);
+   } else {
+      theme->drawBox(_box, palette.field, isHovered() ? palette.accent : palette.borderStrong, 3);
    }
-   if (isHovered()) {
-      drawRectangleLines(_outline, 2.0, theme->background.colorHighlight);
-   }
-   drawRectangleLines(_box, 1.0, getIsEnabled() ? theme->foreground.colorSecondary : theme->background.colorDisabled);
-   if (getDown()) {
-      drawLine(_box.backSlash(), 1.0, theme->foreground.colorPrimary);
-      drawLine(_box.frontSlash(), 1.0, theme->foreground.colorPrimary);
-   }
-   drawText(text, _textRect.pos(), theme->font);
+   if (isFocused()) theme->drawFocusRing(_box.embiggen(3), 5);
+   drawText(text, _textRect.pos(), theme->font, getIsEnabled() ? palette.text : palette.textDisabled, theme->font->size, theme->font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void CheckBox::_on_rect_changed() {
-   _outline = getSizeRect().embiggen(-4);
-   //recalculate box size
-   _box = _outline.copy().embiggen(-14).left().midpoint().toCenterRect({15, 15});
-   auto textRectPosX = _box.topRight().pushX(5).x;
-   auto textRectPosY = _outline.topLeft().pushY(4).y;
-   auto textRectWidth = _outline.right().a.x - textRectPosX - _outline.x;
-   auto textRectHeight = (float)_outline.right().shorten(4).distance() - textRectPosY;
-   _textRect = {{textRectPosX, textRectPosY}, {textRectWidth, textRectHeight}};
+   static constexpr float BOX = 16;
+   static constexpr float GAP = 8;
+   auto size = getSizeRect();
+   _box = Rect<float>(4, (size.height - BOX) / 2, BOX, BOX);
+   auto textX = _box.x + BOX + GAP;
+   auto textHeight = theme ? theme->font->size : size.height;
+   _textRect = Rect<float>(textX, (size.height - textHeight) / 2, std::max(0.0f, size.width - textX), textHeight);
 }

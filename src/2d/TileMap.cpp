@@ -34,7 +34,7 @@ void TileMap::render2D(RenderContext&) const {
 
    //draw grid on top of tiles
    if (_showGrid) {
-      drawRectangleLines(getSizeRect(), 1.0, theme->background.colorSecondary);
+      drawRectangleLines(getSizeRect(), 1.0, theme->palette.border);
       switch (_gridType) {
          case GridType::SQUARE: {
             auto xLineCount = getWidth() / (float) _tileSize.x + 1;
@@ -42,11 +42,11 @@ void TileMap::render2D(RenderContext&) const {
             for (int x = 1; x < (int) xLineCount; x++) {
                auto _x = x * _tileSize.x;
                auto linex = Line<R_FLOAT>({(float) _x, 0}, {(float) _x, getHeight()});
-               drawLine(linex, 1, theme->background.colorSecondary);
+               drawLine(linex, 1, theme->palette.border);
                for (int y = 1; y < yLineCount + 1; y++) {
                   auto _y = y * _tileSize.y;
                   auto liney = Line<R_FLOAT>({0, (float) _y}, {getWidth(), (float) _y});
-                  drawLine(liney, 1, theme->background.colorSecondary);
+                  drawLine(liney, 1, theme->palette.border);
                }
             }
             break;

@@ -30,17 +30,12 @@ namespace ReyEngine{
    protected:
       DrawState _drawState = DrawState::UP;
       bool _down = false;
-      using ColorPack = std::tuple<ColorRGBA, ColorRGBA, ColorRGBA>;
       Button(const std::string& text) {
          setText(text);
       }
       void _init() override {
-         setMinSize(measureText(text, getTheme().font) + Size<float>(10, 10));
-      }
-      void _applyTheme(const ColorPack& colorPack) {
-         theme->background.colorPrimary = std::get<0>(colorPack);
-         theme->background.colorSecondary = std::get<1>(colorPack);
-         theme->background.colorTertiary = std::get<2>(colorPack);
+         auto& metrics = getTheme().metrics;
+         setMinSize(measureText(text, getTheme().font) + Size<float>(metrics.padX * 2, metrics.padY * 2));
       }
       void _render2D() const;
       virtual void _on_down_publish() {publish<ButtonDownEvent>(ButtonDownEvent(this));}
@@ -50,7 +45,6 @@ namespace ReyEngine{
       Handled _unhandled_input(const InputEvent& event) override;
       std::string text;
       bool _isToggle = false;
-      ColorPack PUSHBUTTON_COLORS = {Colors::gray, Colors::lightGray, Colors::blue};
    };
 
    /////////////////////////////////////////////////////////////////////////////////////////
@@ -97,10 +91,13 @@ namespace ReyEngine{
       void render2D(RenderContext&) const override;
       void _init() override {
          ReyEngine::ToggleButton::_init();
+         //the box (16), a gap (8) and the text, with a little room either side
+         auto textSize = measureText(text, getTheme().font);
+         setMinSize(textSize.x + 32, std::max(textSize.y, 16.0f) + getTheme().metrics.padY * 2);
+         _on_rect_changed();
       }
       void _on_rect_changed() override;
       Rect<float> _box;
-      Rect<float> _outline;
       Rect<float> _textRect;
    };
 }

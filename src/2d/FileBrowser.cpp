@@ -41,8 +41,7 @@ std::vector<FileSystem::Directory> FileBrowser::getSystemDirs() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::render2D(RenderContext&) const {
-   drawRectangle(getSizeRect(), theme->background.colorPrimary);
-   drawRectangleLines(getSizeRect(), 2.0, Colors::black);
+   theme->drawBox(getSizeRect(), theme->palette.surface, theme->palette.border, 6);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -319,7 +318,7 @@ void FileBrowser::AddrBar::render2D(RenderContext& ctx) const {
    LineEdit::render2D(ctx);
    if (_hoveredDirToken){
       auto& token = _hoveredDirToken.value();
-      drawRectangleLines(token->highlightRect, 1.0, Colors::lightGray);
+      theme->drawOutline(token->highlightRect, theme->palette.borderStrong);
    }
 }
 

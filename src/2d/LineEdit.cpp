@@ -5,9 +5,12 @@ using namespace ReyEngine;
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void LineEdit::render2D(RenderContext&) const {
-   ScopeScissor scissor(getGlobalTransform(), getSizeRect().embiggen(1));
+   const auto& palette = theme->palette;
    bool disabled = !getIsEnabled();
-   drawRectangle(getSizeRect(), disabled ? theme->background.colorDisabled : theme->background.colorTertiary);
+   theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
+   //the text stays inside the outline
+   std::optional<ScopeScissor> scissor;
+   scissor.emplace(getGlobalTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
 
    auto& font = theme->font;
    const auto& input = getModel()->getText().str();
@@ -25,16 +28,16 @@ void LineEdit::render2D(RenderContext&) const {
          float selStartX = textStartX + measureText(input.substr(0, _edit.selMin()), font).x;
          float selEndX = textStartX + measureText(input.substr(0, _edit.selMax()), font).x;
          Rect<float> selRect = {{selStartX, textPosV}, {selEndX - selStartX, textSize.y}};
-         drawRectangle(selRect, theme->foreground.colorHighlight);
+         drawRectangle(selRect, palette.selection);
       }
 
       ColorRGBA textColor;
       if (!input.empty() && !disabled){
          textColor = font->color; //normal text, not disabled
       }  else if (!input.empty() && disabled){
-         textColor = font->color; //normal text, disabled
+         textColor = palette.textDisabled; //normal text, disabled
       } else if (!_defaultText.empty()){
-         textColor = font->colorDisabled; //default text
+         textColor = palette.textMuted; //default text
       }
       drawText(displayText, {textStartX, textPosV}, font, textColor, font->size, font->spacing);
    }
@@ -42,9 +45,12 @@ void LineEdit::render2D(RenderContext&) const {
    //draw caret - the handler owns the blink phase and resets it on caret moves/edits
    if (_edit.isEditing() && _edit.caretVisible()) {
       float caretHPos = textStartX + measureText(input.substr(0, _edit.caret()), font).x;
-      drawLine({{caretHPos, textPosV}, {caretHPos, textPosV + textSize.y}}, 2, font->color);
+      drawLine({{caretHPos, textPosV}, {caretHPos, textPosV + textSize.y}}, 1, palette.text);
    }
-   drawRectangleLines(getSizeRect(), 1.0, theme->background.colorPrimary);
+   scissor.reset();
+   if (disabled) return;
+   if (_edit.isEditing()) theme->drawFocusRing(getSizeRect());
+   else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////
@@ -110,7 +116,7 @@ Handled LineEdit::_unhandled_input(const InputEvent& event) {
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void LineEdit::_init() {
-   setMaxSize(std::numeric_limits<float>::max(), measureText(_defaultText, theme->font).y);
+   setMaxSize(std::numeric_limits<float>::max(), measureText(_defaultText, theme->font).y + theme->metrics.padY * 2);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////

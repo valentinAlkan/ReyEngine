@@ -240,14 +240,14 @@ Handled ColorPicker::_unhandled_input(const InputEvent& e) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-static void drawCheckerboard(const Rect<float>& area, float cellSize) {
+static void drawCheckerboard(const Rect<float>& area, float cellSize, const ColorRGBA& dark) {
    bool columnToggle = false;
    for (float x = area.x; x < area.x + area.width; x += cellSize) {
       const float w = min(cellSize, area.x + area.width - x);
       bool toggle = columnToggle;
       for (float y = area.y; y < area.y + area.height; y += cellSize) {
          const float h = min(cellSize, area.y + area.height - y);
-         drawRectangle({x, y, w, h}, toggle ? Colors::lightGray : Colors::white);
+         drawRectangle({x, y, w, h}, toggle ? dark : Colors::white);
          toggle = !toggle;
       }
       columnToggle = !columnToggle;
@@ -256,12 +256,23 @@ static void drawCheckerboard(const Rect<float>& area, float cellSize) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ColorPicker::render2D(RenderContext&) const {
+   const auto& palette = theme->palette;
+   static constexpr ColorRGBA SHADOW = {0, 0, 0, 110}; //rings the white markers, so they show on light colors
+   //a white marker across a strip, at y
+   auto marker = [&](const Rect<float>& strip, float y){
+      Rect<float> r = {strip.x - 2, y - 2, strip.width + 4, 4};
+      drawRectangleRounded(r.copy().embiggen(1), 1.0, 4, SHADOW);
+      drawRectangleRounded(r, 1.0, 4, Colors::white);
+   };
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
    //saturation/value field: white->hue horizontally, then fade to black vertically
    drawRectangleGradientH(_svField, Colors::white, fromHSV(_hue, 1, 1));
    drawRectangleGradientV(_svField, ColorRGBA(0, 0, 0, 0), ColorRGBA(0, 0, 0, 255));
-   drawRectangleLines(_svField, 1.0, Colors::black);
+   drawRectangleLines(_svField, 1.0, palette.border);
    const Pos<float> svCursor = {_svField.x + _sat * _svField.width, _svField.y + (1.0f - _val) * _svField.height};
-   drawCircleLines(Circle(svCursor, 5), _val > 0.5f ? Colors::black : Colors::white);
+   drawCircleLines(Circle(svCursor, 7), SHADOW);
+   drawCircleLines(Circle(svCursor, 6), Colors::white);
+   drawCircleLines(Circle(svCursor, 5), Colors::white);
 
    //hue strip: six vertical gradient segments through the color wheel
    static constexpr ColorRGBA HUE_STOPS[] = {
@@ -275,22 +286,20 @@ void ColorPicker::render2D(RenderContext&) const {
       const float y1 = floorf(i == 5 ? _hueBar.y + _hueBar.height : _hueBar.y + (i + 1) * segmentHeight);
       drawRectangleGradientV({_hueBar.x, y0, _hueBar.width, y1 - y0}, HUE_STOPS[i], HUE_STOPS[i + 1]);
    }
-   drawRectangleLines(_hueBar, 1.0, Colors::black);
-   const float hueY = _hueBar.y + (_hue / 360.0f) * _hueBar.height;
-   drawRectangleLines({_hueBar.x - 1, hueY - 2, _hueBar.width + 2, 4}, 1.0, Colors::black);
+   drawRectangleLines(_hueBar, 1.0, palette.border);
+   marker(_hueBar, _hueBar.y + (_hue / 360.0f) * _hueBar.height);
 
    //alpha strip: current color fading to transparent over a checkerboard
    if (_alphaEnabled) {
-      drawCheckerboard(_alphaBar, 6);
+      drawCheckerboard(_alphaBar, 6, palette.control);
       const auto opaque = fromHSV(_hue, _sat, _val);
       drawRectangleGradientV(_alphaBar, opaque, ColorRGBA(opaque.r, opaque.g, opaque.b, 0));
-      drawRectangleLines(_alphaBar, 1.0, Colors::black);
-      const float alphaY = _alphaBar.y + (1.0f - _alpha) * _alphaBar.height;
-      drawRectangleLines({_alphaBar.x - 1, alphaY - 2, _alphaBar.width + 2, 4}, 1.0, Colors::black);
+      drawRectangleLines(_alphaBar, 1.0, palette.border);
+      marker(_alphaBar, _alphaBar.y + (1.0f - _alpha) * _alphaBar.height);
    }
 
    //preview swatch
-   drawCheckerboard(_swatch, 6);
+   drawCheckerboard(_swatch, 6, palette.control);
    drawRectangle(_swatch, getColor());
-   drawRectangleLines(_swatch, 1.0, Colors::black);
+   drawRectangleLines(_swatch, 1.0, palette.border);
 }

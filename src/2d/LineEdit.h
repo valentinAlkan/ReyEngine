@@ -113,7 +113,7 @@ namespace ReyEngine {
 
       void _assignString(const std::string&); //write to the model preserving the TrString's language/key
 
-      static constexpr float TEXT_MARGIN = 4.0f;
+      static constexpr float TEXT_MARGIN = 8.0f;
       TextEditHandler _edit;    //caret/selection/undo/clipboard + edit input, in single-line mode
       std::string _defaultText; //placeholder shown while the input is empty
       std::string _lastText;    //previous content; provides oldText for the changed event

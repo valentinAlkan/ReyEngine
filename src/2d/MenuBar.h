@@ -124,8 +124,6 @@ namespace ReyEngine{
       //highlight is gated on the dropdown actually being visible, so it can't outlive the menu.
       std::optional<MenuEntry*> _openEntry;
    private:
-      static constexpr ColorRGBA GRADIENT_1 = Colors::activeBlue;
-      static constexpr ColorRGBA GRADIENT_2 = Colors::lightGray;
       static constexpr char DROP_DOWN_PREFIX[] = "DROPDOWN_";
       friend class DropDownMenu;
    };

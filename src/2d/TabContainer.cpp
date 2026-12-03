@@ -5,31 +5,28 @@ using namespace ReyEngine;
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void TabContainer::render2D(RenderContext&) const {
-//   auto& roundness = theme->roundness;
-//   auto& roundnessSegments = theme->roundnessSegments;
-   auto& backgroundPrimary = theme->background.colorPrimary;
-   auto& backgroundSecondary = theme->background.colorSecondary;
-   auto& backgroundTertiary = theme->background.colorTertiary;
-   auto& lineThick = theme->outline.linethick;
+   const auto& palette = theme->palette;
+   const auto& metrics = theme->metrics;
+   auto& font = theme->font;
 
-   //draw the background
-   drawRectangle(getRect(), backgroundPrimary);
-
-   //draw the border
-   drawRectangleLines(_childBoundingRect, lineThick, backgroundSecondary);
+   //the tab strip, then the content's box under it
+   drawRectangle(getSizeRect(), palette.surface);
+   theme->drawBox(_childBoundingRect, palette.field, palette.border);
 
    //render the tabs
    if (!currentTab) return;
    for (auto& tab : _tabs){
       auto& rect = tab.tabRect;
-      drawRectangle(rect, currentTab.value() == tab.widget ? backgroundTertiary : backgroundPrimary);
-      //drawLines
-      drawLine(rect.left(), 1.0, backgroundSecondary);
-      drawLine(rect.top(), 1.0, backgroundSecondary);
-      drawLine(rect.right(), 1.0, backgroundSecondary);
-//      drawRectangleLines(rect, 1.0, backgroundSecondary);
-      //draw the tab child names
-      drawText(tab.widget->getName(), rect.pos() + Pos<R_FLOAT>(1,1), theme->font);
+      bool current = currentTab.value() == tab.widget;
+      Pos<R_FLOAT> textPos = {rect.x + metrics.padX, rect.y + (rect.height - font->size) / 2};
+      if (current) {
+         //the current tab joins the content: no line under it, an accent bar along its bottom
+         Rect<R_FLOAT> joined = {rect.x, rect.y, rect.width, rect.height + metrics.radius};
+         theme->drawBox(joined, palette.field, palette.border);
+         drawRectangle({rect.x + 1, rect.y + rect.height - 1, rect.width - 2, metrics.radius + 1}, palette.field);
+         drawRectangle({rect.x + 1, rect.y + rect.height - 2, rect.width - 2, 2}, palette.accent);
+      }
+      drawText(tab.widget->getName(), textPos, font, current ? palette.text : palette.textMuted, font->size, font->spacing);
    }
 }
 

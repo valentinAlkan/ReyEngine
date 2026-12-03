@@ -148,17 +148,35 @@ namespace ReyEngine{
          return nullptr;
       }
       void render2D(RenderContext&) const override {
-         //draw nudge buttons
-         static constexpr float ROUNDNESS = 0.3;
-         static constexpr float SEGMENTS = 10;
-         auto nudgerect0 = _btnNudge0.embiggen(-2);
-         auto nudgerect1 = _btnNudge1.embiggen(-2);
-         const auto& active1 = getTheme().foreground.colorActive1;
-         const auto& active2 = getTheme().foreground.colorActive2;
-         drawRectangleRounded(nudgerect0, ROUNDNESS, SEGMENTS, _cursorInNudge0 ? active2 : active1);
-         drawRectangleRounded(nudgerect1, ROUNDNESS, SEGMENTS, _cursorInNudge1 ? active2 : active1);
-         //draw grabber
-         drawRectangleRounded(_grabber.embiggen(-4), ROUNDNESS, SEGMENTS, _cursorInGrabber || _is_dragging ? active2 : active1);
+         const auto& palette = getTheme().palette;
+         const auto& metrics = getTheme().metrics;
+         auto pill = [&](const Rect<float>& r, const ColorRGBA& color){
+            //fully rounded ends
+            drawRectangleRounded(r, 1.0, metrics.segments, color);
+         };
+         //the track between the nudge buttons
+         pill(_track.embiggen(-2), palette.surface);
+         //nudge buttons: a chevron, on a hover tint
+         bool vertical = sliderType == SliderType::VERTICAL;
+         auto chevron = [&](const Rect<float>& r, bool hovered, bool towardStart){
+            if (hovered) pill(r.embiggen(-2), palette.hoverRow);
+            auto c = r.center();
+            float s = std::max(2.0f, std::min(r.width, r.height) * 0.15f);
+            float d = towardStart ? -s / 2 : s / 2; //which way the point faces
+            auto color = hovered ? palette.text : palette.textMuted;
+            if (vertical) {
+               drawLine({{c.x - s, c.y - d}, {c.x, c.y + d}}, 1.5, color);
+               drawLine({{c.x, c.y + d}, {c.x + s, c.y - d}}, 1.5, color);
+            } else {
+               drawLine({{c.x - d, c.y - s}, {c.x + d, c.y}}, 1.5, color);
+               drawLine({{c.x + d, c.y}, {c.x - d, c.y + s}}, 1.5, color);
+            }
+         };
+         chevron(_btnNudge0, _cursorInNudge0, true);
+         chevron(_btnNudge1, _cursorInNudge1, false);
+         //the grabber
+         auto grabberColor = _is_dragging ? palette.accent : _cursorInGrabber ? palette.textMuted : palette.borderStrong;
+         pill(_grabber.embiggen(-3), grabberColor);
       }
       void _on_rect_changed() override {
          _compute_appearance();

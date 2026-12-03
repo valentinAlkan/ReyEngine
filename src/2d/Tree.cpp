@@ -261,6 +261,7 @@ void Tree::render2D(RenderContext& context) const{
    const float offsetY = _scroll.offsetY();
    const float header = headerHeight();
    auto mouse = getLocalMousePos();
+   theme->drawBox(getSizeRect(), theme->palette.field, theme->palette.border, 6);
    {
       //clip rows to the area under the header, left of the scrollbar gutter (inset when the bar shows)
       ScopeScissor scissor(getGlobalTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
@@ -298,12 +299,16 @@ void Tree::render2D(RenderContext& context) const{
 /////////////////////////////////////////////////////////////////////////////////////////
 void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<float>& row, const ItemState& state) const {
    auto& font = theme->font;
+   const auto& palette = theme->palette;
    if (_allowHighlight) {
       //highlight the selected row, or else the hovered one
       std::optional<ColorRGBA> highlightColor;
-      if (state.selected) highlightColor = getTheme().background.colorHighlight;
-      else if (state.hovered) highlightColor = getTheme().background.colorActive1;
-      if (highlightColor) drawRectangle(row, highlightColor.value());
+      if (state.selected) highlightColor = palette.selection;
+      else if (state.hovered) highlightColor = palette.hoverRow;
+      if (highlightColor) {
+         Rect<float> pill = {row.x + 3, row.y + 1, row.width - 6, row.height - 2};
+         drawRectangleRounded(pill, Theme::roundness(pill, theme->metrics.radius), theme->metrics.segments, highlightColor.value());
+      }
    }
    if (!_columns.empty()) {
       auto spans = getColumnSpans();
@@ -314,15 +319,9 @@ void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<f
       }
       return;
    }
-   auto enabledColor = font->color;
-   constexpr ReyEngine::ColorRGBA disabledColor = {127, 127, 127, 255};
-   if (!state.enabled) {
-      font->color = disabledColor;
-   }
-   drawText(TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + item.getText(), row.pos(), font);
-   if (!state.enabled) {
-      font->color = enabledColor;
-   }
+   auto text = TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + item.getText();
+   Pos<float> textPos = {row.x + theme->metrics.padX, row.y + (row.height - font->size) / 2};
+   drawText(text, textPos, font, state.enabled ? palette.text : palette.textDisabled, font->size, font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -344,10 +343,7 @@ void Tree::renderCell(RenderContext&, const TreeItem& item, size_t column, const
       case Column::Align::CENTER: x = left + (width - textWidth) / 2; break;
       case Column::Align::RIGHT: x = left + width - textWidth; break;
    }
-   auto enabledColor = font->color;
-   if (!state.enabled) font->color = ColorRGBA(127, 127, 127, 255);
-   drawText(text, {x, cell.y + (cell.height - font->size) / 2}, font);
-   font->color = enabledColor;
+   drawText(text, {x, cell.y + (cell.height - font->size) / 2}, font, state.enabled ? theme->palette.text : theme->palette.textDisabled, font->size, font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -355,15 +351,18 @@ void Tree::renderHeader(RenderContext&, size_t column, const Rect<float>& rect, 
    constexpr float PADDING = 4;
    constexpr float ARROW = 4; //half the sort triangle's width
    auto& font = theme->font;
-   drawRectangle(rect, state.pressed || state.hovered ? getTheme().background.colorActive1 : getTheme().background.colorSecondary);
+   const auto& palette = theme->palette;
+   drawRectangle(rect, state.pressed ? palette.controlActive : state.hovered ? palette.hoverRow : palette.surface);
+   drawLine({{rect.x, rect.y + rect.height - 1}, {rect.x + rect.width, rect.y + rect.height - 1}}, 1, palette.border);
    float textWidth = rect.width - 2 * PADDING - (state.sort != SortOrder::NONE ? 2 * ARROW + PADDING : 0);
-   drawText(fitText(_columns[column].title, textWidth, *font), {rect.x + PADDING, rect.y + (rect.height - font->size) / 2}, font);
+   auto textColor = state.sort != SortOrder::NONE ? palette.text : palette.textMuted;
+   drawText(fitText(_columns[column].title, textWidth, *font), {rect.x + PADDING, rect.y + (rect.height - font->size) / 2}, font, textColor, font->size, font->spacing);
    if (state.sort != SortOrder::NONE) {
       float cx = rect.x + rect.width - PADDING - ARROW, cy = rect.y + rect.height / 2;
-      if (state.sort == SortOrder::ASCENDING) drawTriangle({cx, cy - ARROW}, {cx - ARROW, cy + ARROW}, {cx + ARROW, cy + ARROW}, font->color);
-      else drawTriangle({cx - ARROW, cy - ARROW}, {cx, cy + ARROW}, {cx + ARROW, cy - ARROW}, font->color);
+      if (state.sort == SortOrder::ASCENDING) drawTriangle({cx, cy - ARROW}, {cx - ARROW, cy + ARROW}, {cx + ARROW, cy + ARROW}, palette.accent);
+      else drawTriangle({cx - ARROW, cy - ARROW}, {cx, cy + ARROW}, {cx + ARROW, cy - ARROW}, palette.accent);
    }
-   drawLine({{rect.x + rect.width - 1, rect.y + 2}, {rect.x + rect.width - 1, rect.y + rect.height - 2}}, 1, getTheme().background.colorPrimary);
+   drawLine({{rect.x + rect.width - 1, rect.y + 4}, {rect.x + rect.width - 1, rect.y + rect.height - 4}}, 1, palette.border);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

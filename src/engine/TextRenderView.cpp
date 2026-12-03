@@ -10,6 +10,6 @@ void TextRenderView::_init() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void TextRenderView::render2D(RenderContext&) const {
-   drawRectangle(getSizeRect(), getTheme().background.colorPrimary);
+   drawRectangle(getSizeRect(), getTheme().palette.field);
    drawText(getText(), {0, 0}, theme->font);
 }

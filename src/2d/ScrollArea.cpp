@@ -26,7 +26,7 @@ void Internal::ScrollAreaContent::_on_child_added_to_tree(TypeNode*) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void ScrollArea::render2D(RenderContext&) const {
    //the old Canvas-based implementation got this from ClearBackground on its render target
-   drawRectangle(getSizeRect(), getTheme().background.colorPrimary);
+   getTheme().drawBox(getSizeRect(), getTheme().palette.surface, getTheme().palette.border, 6);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

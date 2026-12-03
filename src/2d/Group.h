@@ -14,12 +14,13 @@ namespace ReyEngine {
          if (_groupName.empty()) _groupName = getName();
       }
       void render2D(RenderContext&) const override {
-         drawLine(_frameRect.left(), 1.0, theme->foreground.colorPrimary);
-         drawLine(_frameRect.right(), 1.0, theme->foreground.colorPrimary);
-         drawLine(_frameRect.bottom(), 1.0, theme->foreground.colorPrimary);
-         drawLine(_leftStub, 1.0, theme->foreground.colorPrimary);
-         drawLine(_rightStub, 1.0, theme->foreground.colorPrimary);
-         drawText(_groupName, _textPos, theme->font);
+         const auto& palette = theme->palette;
+         drawLine(_frameRect.left(), 1.0, palette.border);
+         drawLine(_frameRect.right(), 1.0, palette.border);
+         drawLine(_frameRect.bottom(), 1.0, palette.border);
+         drawLine(_leftStub, 1.0, palette.border);
+         drawLine(_rightStub, 1.0, palette.border);
+         drawText(_groupName, _textPos, theme->font, palette.textMuted, theme->font->size, theme->font->spacing);
       }
       void setGroupName(const std::string& groupName){_groupName = groupName;}
       [[nodiscard]] std::string getGroupName() const {return _groupName;}

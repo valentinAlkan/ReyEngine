@@ -13,25 +13,8 @@ namespace ReyEngine{
             : _text(text)
       {}
       void render2D(RenderContext&) const override{
-//         ScopeScissor scissor(getSizeRect());
-         auto& outline = theme->background.outline;
-         auto& background = theme->background;
-//         auto& foreground = theme->foreground;
-         switch (background.fill){
-            case Style::Fill::SOLID:
-               drawRectangle(getRect().toSizeRect(), background.colorPrimary);
-            default:
-               break;
-         }
-         switch(outline){
-            case Style::Outline::LINE:
-               drawRectangleLines(getRect().toSizeRect(), theme->outline.linethick, theme->outline.colorPrimary);
-               break;
-               //         case Style::Outline::SHADOW:
-               //            break;
-            default:
-               break;
-         }
+         auto& font = theme->font;
+         auto& color = theme->palette.text;
          if (_wrap) {
             float yPos = 0;
             if (_wrappedText.empty()) return;
@@ -40,11 +23,11 @@ namespace ReyEngine{
             float lineHeight = theme->font->measure(" ").y;
 
             for(const auto& line : _wrappedText){
-               drawText(line, {0, yPos}, theme->font);
+               drawText(line, {0, yPos}, font, color, font->size, font->spacing);
                yPos += lineHeight + Y_GAP_PXL;
             }
          } else {
-            drawText(_displayText, {0, 0}, theme->font);
+            drawText(_displayText, {0, 0}, font, color, font->size, font->spacing);
          }
       };
 
@@ -148,7 +131,6 @@ namespace ReyEngine{
       void _init() override {
          if (_text.empty()) _text = getName();
          setText(_text);
-         theme->background.fill = Style::Fill::NONE;
       }
 
       inline ReyEngine::Size<R_FLOAT> measureText() const {return theme->font->measure(_displayText);}

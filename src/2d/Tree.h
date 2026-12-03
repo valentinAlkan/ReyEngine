@@ -310,7 +310,7 @@ namespace ReyEngine{
       void ensureFresh();  //rebuild order/_visibleRows if a mutation marked the tree dirty. O(1) when clean.
       void updateWindow(); //(re)annotate the rows in/near the viewport if the window moved or the tree changed
       //single source of truth for row height: rendering, hit-testing, and click regions must all agree
-      [[nodiscard]] float rowHeight() const {return _rowHeight > 0 ? _rowHeight : theme ? theme->font->size : 0;}
+      [[nodiscard]] float rowHeight() const {return _rowHeight > 0 ? _rowHeight : theme ? theme->metrics.rowHeight : 0;}
       [[nodiscard]] float contentHeight() const {return _visibleRows.size() * rowHeight();}
       /// pixels down to the first row: the header's height, if it shows
       [[nodiscard]] float headerHeight() const {return _columns.empty() || !_showHeader ? 0 : _headerHeight > 0 ? _headerHeight : rowHeight();}

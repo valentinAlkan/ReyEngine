@@ -43,13 +43,18 @@ void DropDownMenu::_init() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void DropDownMenu::render2D(RenderContext&) const {
-   drawRectangle(getSizeRect(), theme->background.colorPrimary);
+   const auto& palette = theme->palette;
+   const auto& metrics = theme->metrics;
+   theme->drawBox(getSizeRect(), palette.field, palette.border, 6);
    if (_activeEntry){
-      drawRectangle(_activeEntry.value()->_area, theme->background.colorHighlight);
+      //a copy: embiggen on the entry's own rect would shrink it in place, a little more each frame
+      auto highlight = _activeEntry.value()->_area.copy().embiggen(-2);
+      highlight.x += 2; highlight.width -= 4;
+      drawRectangleRounded(highlight, Theme::roundness(highlight, metrics.radius), metrics.segments, palette.hoverRow);
    }
-   drawRectangleLines(getSizeRect(), 1.0, theme->background.colorSecondary);
    for (const auto& entry : _entries){
-      drawText(entry->_text, entry->_area.copy().pushX(2).pushY(_rowSpacing / 2).pos(), theme->font);
+      auto textPos = entry->_area.copy().pushX(metrics.padX).pushY(_rowSpacing / 2).pos();
+      drawText(entry->_text, textPos, theme->font, palette.text, theme->font->size, theme->font->spacing);
    }
 }
 
@@ -140,17 +145,19 @@ void DropDownMenu::addEntry(std::shared_ptr<ReyTexture> icon, const std::string 
 /////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
 void MenuBar::_init() {
-   setMinHeight(22);
+   setMinHeight(theme->font->size + 14);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void MenuBar::_on_change() {
    _lastDrop = nullptr;
    _openEntry.reset(); //entries may have been rebuilt or cleared out from under us
-   static constexpr float SPACING = 15;
+   //each entry's pill is inset 3 from its area, with the theme's padding either side of the text
+   const float spacing = theme->metrics.padX * 2 + 6;
    Rect<float> r = getSizeRect();
+   r.x = 1;
    for (auto& entry : _entries){
-      r.width =  measureText(entry->_text, theme->font).x + SPACING;
+      r.width =  measureText(entry->_text, theme->font).x + spacing;
       entry->_area = r;
       r.x += r.width;
    }
@@ -198,16 +205,25 @@ void MenuBar::render2D(RenderContext&) const {
    //the entry that opened the current dropdown stays lit for as long as that dropdown is up.
    //Gated on live visibility rather than on a close() callback, because menus are also hidden
    //via setVisible(false) in hideAllDropDowns(), which never runs close().
-   if (_openEntry && _lastDrop && _lastDrop->getVisible()){
-      drawRectangle(_openEntry.value()->_area, theme->background.colorHighlight);
+   const auto& palette = theme->palette;
+   const auto& metrics = theme->metrics;
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
+   //entries are pills inset from the bar's edges
+   auto pill = [&](const MenuEntry& entry){return entry._area.embiggen(-3);};
+   bool open = _openEntry && _lastDrop && _lastDrop->getVisible();
+   if (open){
+      auto r = pill(*_openEntry.value());
+      drawRectangleRounded(r, Theme::roundness(r, metrics.radius), metrics.segments, palette.selection);
    }
-
-   if (_activeEntry){
-      drawRectangle(_activeEntry.value()->_area, theme->background.colorHighlight);
+   if (_activeEntry && (!open || _activeEntry != _openEntry)){
+      auto r = pill(*_activeEntry.value());
+      drawRectangleRounded(r, Theme::roundness(r, metrics.radius), metrics.segments, palette.hoverRow);
    }
 
    for (const auto& entry : _entries){
-      drawText(entry->_text, entry->_area.copy().pushX(5).pushY(2).pos(), theme->font);
+      auto textSize = measureText(entry->_text, theme->font);
+      Pos<float> textPos = {entry->_area.x + metrics.padX + 3, entry->_area.y + (entry->_area.height - textSize.y) / 2};
+      drawText(entry->_text, textPos, theme->font, palette.text, theme->font->size, theme->font->spacing);
    }
 }
 

@@ -39,9 +39,9 @@ namespace ReyEngine{
       std::optional<Widget*> currentTab;
 
       float tabMargin       = 2; //distance from left/right edge to first tab
-      float tabHeight       = 22;
+      float tabHeight       = 30;
       float tabWidthMinimum = 40;
-      float tabPadding      = 2;
+      float tabPadding      = 16; //the theme's padX either side of the name
       void updateTabExtents();
    private:
       struct TabData{

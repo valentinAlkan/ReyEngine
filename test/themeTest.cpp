@@ -7,6 +7,7 @@
 #include "ScrollArea.h"
 #include "ColorPicker.h"
 #include "Tree.h"
+#include "TestHarness.h"
 
 using namespace std;
 using namespace ReyEngine;
@@ -16,7 +17,7 @@ class ThemeMember : public Widget {
 public:
    REYENGINE_OBJECT(ThemeMember)
    EVENT(EventSelected, 561234987003){}};
-   static constexpr float HEIGHT = 30;
+   static constexpr float HEIGHT = 26;
    ThemeMember(const std::string& text = "", ColorRGBA* color = nullptr)
    : _text(text)
    , _color(color)
@@ -42,9 +43,21 @@ protected:
    }
    void render2D(RenderContext&) const override {
       if (!_color) return;
-      drawRectangle(getSizeRect(), *_color);
-      drawText(_text, {0, 0}, theme->font, _color->getReadableTextColor(), theme->font->size, theme->font->spacing);
-      if (_selected) drawRectangleLines(getSizeRect(), 3, Colors::red);
+      const auto& palette = theme->palette;
+      auto& font = theme->font;
+      auto row = getSizeRect();
+      if (_selected) theme->drawBox(row, palette.selection, palette.accent);
+      else if (isHovered()) drawRectangleRounded(row, Theme::roundness(row, theme->metrics.radius), theme->metrics.segments, palette.hoverRow);
+      //a swatch of the color, then its name, then its hex value at the right
+      static constexpr float SWATCH = 14;
+      Rect<float> swatch = {8, (row.height - SWATCH) / 2, SWATCH, SWATCH};
+      theme->drawBox(swatch, *_color, ColorRGBA(0, 0, 0, 46), 3);
+      float textY = (row.height - font->size) / 2;
+      drawText(_text, {swatch.x + SWATCH + 8, textY}, font, palette.text, font->size, font->spacing);
+      char hex[16];
+      snprintf(hex, sizeof(hex), "#%02X%02X%02X", _color->r, _color->g, _color->b);
+      auto hexWidth = measureText(hex, font).x;
+      drawText(hex, {row.width - hexWidth - 8, textY}, font, palette.textMuted, font->size, font->spacing);
    }
 private:
    std::string _text;
@@ -63,21 +76,27 @@ public:
    [[nodiscard]] std::shared_ptr<ThemeMember> getSelected() const {return _selectedMember;}
 protected:
    void _init() override {
+      auto& p = theme->palette;
       const std::pair<const char*, ColorRGBA*> members[] = {
-         {"Background: colorPrimary",   &theme->background.colorPrimary},
-         {"Background: colorSecondary", &theme->background.colorSecondary},
-         {"Background: colorTertiary",  &theme->background.colorTertiary},
-         {"Background: colorHighlight", &theme->background.colorHighlight},
-         {"Background: colorActive1",   &theme->background.colorActive1},
-         {"Background: colorActive2",   &theme->background.colorActive2},
-         {"Background: colorDisabled",  &theme->background.colorDisabled},
-         {"Foreground: colorPrimary",   &theme->foreground.colorPrimary},
-         {"Foreground: colorSecondary", &theme->foreground.colorSecondary},
-         {"Foreground: colorTertiary",  &theme->foreground.colorTertiary},
-         {"Foreground: colorHighlight", &theme->foreground.colorHighlight},
-         {"Foreground: colorActive1",   &theme->foreground.colorActive1},
-         {"Foreground: colorActive2",   &theme->foreground.colorActive2},
-         {"Foreground: colorDisabled",  &theme->foreground.colorDisabled},
+         {"window",        &p.window},
+         {"surface",       &p.surface},
+         {"field",         &p.field},
+         {"control",       &p.control},
+         {"controlHover",  &p.controlHover},
+         {"controlActive", &p.controlActive},
+         {"border",        &p.border},
+         {"borderStrong",  &p.borderStrong},
+         {"text",          &p.text},
+         {"textMuted",     &p.textMuted},
+         {"textDisabled",  &p.textDisabled},
+         {"disabledFill",  &p.disabledFill},
+         {"accent",        &p.accent},
+         {"accentHover",   &p.accentHover},
+         {"onAccent",      &p.onAccent},
+         {"selection",     &p.selection},
+         {"hoverRow",      &p.hoverRow},
+         {"danger",        &p.danger},
+         {"tooltip",       &p.tooltip},
       };
       int i = 0;
       for (const auto& [text, color] : members){
@@ -87,7 +106,7 @@ protected:
       }
       _layoutMembers();
       //size ourselves to our content so the enclosing scroll area can scroll it
-      setMinHeight(_members.size() * (ThemeMember::HEIGHT + RECT_GAP));
+      setMinHeight(_members.size() * (ThemeMember::HEIGHT + RECT_GAP) + 8);
       //track the scroll area's width (the scroll area does not size its content - our height stays our own)
       setAnchoring(Anchor::TOP_WIDTH);
    }
@@ -117,21 +136,32 @@ private:
       publish(event);
    }
    std::shared_ptr<ThemeMember> _selectedMember;
-   static constexpr float RECT_GAP = 2.0;
+   static constexpr float RECT_GAP = 1.0;
    void _layoutMembers(){
-      float y = 0;
+      static constexpr float INSET = 4; //off the scroll area's rounded edges
+      float y = INSET;
       for (auto& member : _members){
-         member->setRect(0, y, getWidth(), ThemeMember::HEIGHT);
+         member->setRect(INSET, y, std::max(0.0f, getWidth() - INSET * 2), ThemeMember::HEIGHT);
          y += ThemeMember::HEIGHT + RECT_GAP;
       }
    }
    std::vector<std::shared_ptr<ThemeMember>> _members;
 };
 
-int main() {
-//   ArgParse args;
-//   args.defineArg(RuntimeArg("--fontPath", "fontPath", 0, RuntimeArg::ArgType::FLAG));
-//   args.parseArgs(argc, argv);
+//the theme's colors by name, as the explorer lists them
+static std::vector<std::pair<std::string, ColorRGBA*>> paletteColors(Theme& theme) {
+   auto& p = theme.palette;
+   return {
+      {"window", &p.window}, {"surface", &p.surface}, {"field", &p.field}, {"control", &p.control},
+      {"controlHover", &p.controlHover}, {"controlActive", &p.controlActive}, {"border", &p.border},
+      {"borderStrong", &p.borderStrong}, {"text", &p.text}, {"textMuted", &p.textMuted}, {"textDisabled", &p.textDisabled},
+      {"disabledFill", &p.disabledFill}, {"accent", &p.accent}, {"accentHover", &p.accentHover}, {"onAccent", &p.onAccent},
+      {"selection", &p.selection}, {"hoverRow", &p.hoverRow}, {"danger", &p.danger}, {"tooltip", &p.tooltip},
+   };
+}
+
+int main(int argc, char** argv) {
+   auto testOptions = TestHarness::parse(argc, argv);
 
    constexpr float ROW_HEIGHT = 30;
 
@@ -139,8 +169,8 @@ int main() {
    auto root = window.getCanvas();
 
    auto mainHLayout = make_child<Layout>(root, "mainVLayout", Layout::LayoutDir::HORIZONTAL);
-   mainHLayout->getTheme().layoutMargin = 2;
-   mainHLayout->getTheme().widgetPadding = {2,2,2,2};
+   mainHLayout->getTheme().layoutMargin = 8;
+   mainHLayout->getTheme().widgetPadding = {8,8,8,8};
    mainHLayout->setAnchoring(ReyEngine::Anchor::FILL);
    auto vlayoutl = make_child<Layout>(mainHLayout, "vlayoutl", Layout::LayoutDir::VERTICAL);
    auto vlayoutm1 = make_child<Layout>(mainHLayout, "vlayoutm1", Layout::LayoutDir::VERTICAL);
@@ -218,6 +248,32 @@ int main() {
    populate->subscribe<PushButton::ButtonPressEvent>(populate, work);
 
 
+
+   // replays (F9 saves one), and with --test-port a test port, with "theme" to read and set the colors
+   if (auto server = TestHarness::setup(window, testOptions, "themeTest")) {
+      server->addCommand("theme", "theme [<color> [#RRGGBB[AA]]]: every palette color, or one, or set one", [root](const std::vector<std::string>& args) {
+         auto colors = paletteColors(root->getTheme());
+         auto hex = [](const ColorRGBA& c){
+            char text[16];
+            snprintf(text, sizeof(text), "#%02X%02X%02X%02X", c.r, c.g, c.b, c.a);
+            return std::string(text);
+         };
+         std::string out;
+         for (auto& [name, color] : colors) {
+            if (!args.empty() && args[0] != name) continue;
+            if (args.size() == 2) {
+               auto text = args[1].starts_with("#") ? args[1].substr(1) : args[1];
+               if (text.size() != 6 && text.size() != 8) throw std::runtime_error("expected #RRGGBB or #RRGGBBAA");
+               auto value = std::stoul(text, nullptr, 16);
+               if (text.size() == 6) value = (value << 8) | 0xFF;
+               *color = ColorRGBA((int)(value >> 24) & 0xFF, (int)(value >> 16) & 0xFF, (int)(value >> 8) & 0xFF, (int)value & 0xFF);
+            }
+            out += name + " " + hex(*color) + "\n";
+         }
+         if (out.empty()) throw std::runtime_error("no color named " + args[0]);
+         return out;
+      });
+   }
 
    //exec
    window.exec();

@@ -129,14 +129,14 @@ void Canvas::doRenderModal(RenderContext& context, Widget* widget) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas::render2D(RenderContext&) const {
-   drawRectangle(getSizeRect(), _overrideColor ? _overrideColor.value() : getTheme().background.colorPrimary);
+   drawRectangle(getSizeRect(), _overrideColor ? _overrideColor.value() : getTheme().palette.window);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas::renderProcess(RenderContext& renderContext) {
    if (!_visible) return;
    if (!_retained) {
-      ClearBackground(Colors::lightGray);
+      ClearBackground(getTheme().palette.window);
    }
 
    render2DBegin(renderContext);
@@ -163,12 +163,13 @@ void Canvas::renderProcess(RenderContext& renderContext) {
    //finally, draw tooltip
    if (auto toolTip = getToolTip()){
       auto toolTipText = toolTip->getToolTipText();
-      auto textSize = measureText(toolTipText, theme->font);
-      static constexpr float embiggenness = 4;
-      Rect<float> toolTipRect = Rect<float>(_toolTipPos + Pos<float>(20,20), textSize).embiggen(embiggenness);
-      drawRectangle(toolTipRect, Colors::white);
-      drawText(toolTipText, toolTipRect.topLeft() + Pos<float>(embiggenness, embiggenness), theme->font);
-      drawRectangleLines(toolTipRect, 1.0, Colors::black);
+      auto& font = theme->font;
+      auto textSize = measureText(toolTipText, font);
+      static constexpr float PAD_X = 8;
+      static constexpr float PAD_Y = 5;
+      Rect<float> toolTipRect = Rect<float>(_toolTipPos + Pos<float>(20,20), textSize + Size<float>(PAD_X * 2, PAD_Y * 2));
+      drawRectangleRounded(toolTipRect, Theme::roundness(toolTipRect, theme->metrics.radius), theme->metrics.segments, theme->palette.tooltip);
+      drawText(toolTipText, toolTipRect.topLeft() + Pos<float>(PAD_X, PAD_Y), font, theme->palette.onAccent, font->size, font->spacing);
    }
 }
 

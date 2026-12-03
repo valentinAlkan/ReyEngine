@@ -19,14 +19,19 @@ Panel::Panel(const std::string &panelTitle)
 /////////////////////////////////////////////////////////////////////////////////////////
 void Panel::render2D(RenderContext&) const {
    //draw the header
-   drawRectangle(getSizeRect(), theme->background.colorPrimary);
-   drawRectangle(_header.rect, theme->background.colorTertiary);
-   drawRectangle(_header.btnClose, _closeDown ? Colors::darkRed : Colors::red);
-   drawRectangleLines(_header.btnClose, 1.0, Colors::black);
-   drawRectangleLines(getSizeRect(), 1.0, theme->background.colorSecondary);
-   drawLine(_header.rect.bottom(), 1.0, theme->background.colorSecondary);
-   drawTextCentered("x", _header.btnClose.center(), theme->font);
-   drawText(_title, _header.titlePos, theme->font);
+   const auto& palette = theme->palette;
+   const auto& metrics = theme->metrics;
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
+   drawLine(_header.rect.bottom(), 1.0, palette.border);
+   //the close button: an x on danger, darker while held
+   auto close = _header.btnClose.embiggen(-2);
+   auto closeColor = _closeDown ? ColorRGBA(palette.danger.r * 4 / 5, palette.danger.g * 4 / 5, palette.danger.b * 4 / 5) : palette.danger;
+   drawRectangleRounded(close, Theme::roundness(close, metrics.radius), metrics.segments, closeColor);
+   auto c = close.center();
+   float s = std::min(close.width, close.height) * 0.2f;
+   drawLine({{c.x - s, c.y - s}, {c.x + s, c.y + s}}, 1.5, palette.onAccent);
+   drawLine({{c.x + s, c.y - s}, {c.x - s, c.y + s}}, 1.5, palette.onAccent);
+   drawText(_title, _header.titlePos, theme->font, palette.text, theme->font->size, theme->font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

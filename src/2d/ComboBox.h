@@ -123,25 +123,20 @@ namespace ReyEngine {
          return fields.at(index).get();
       }
       void render2D(RenderContext&) const override{
+         const auto& palette = theme->palette;
+         const auto& metrics = theme->metrics;
          //draw the background
-         drawRectangle(getSizeRect(), theme->background.colorTertiary);
-         drawRectangleLines(getSizeRect(), 1.0, theme->background.colorSecondary);
+         theme->drawBox(getSizeRect(), getIsEnabled() ? palette.field : palette.disabledFill, palette.border);
+         if (_isOpen) theme->drawFocusRing(getSizeRect());
+         else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
 
-         //draw the dropdown arrow
-         //configure the drop handle
+         //draw the drop arrow: a chevron in the handle
          auto dropRect = getSizeRect().splitAtHPos(getWidth()-DROP_HANDLE_WIDTH).second;
-         if (_isOpen) {
-            //color in rect if its open
-            drawRectangle(dropRect, theme->background.colorActive1);
-            drawRectangleLines(dropRect, 1.0, theme->background.colorSecondary);
-         }
-         //draw drop arrow
          auto center = dropRect.center();
-         auto line = center.to(dropRect.top().midpoint()).scale(80);
-//         line += Pos<float>(0, -3);
-         static constexpr auto rotate_amt = Degrees(60);
-         drawLine(line.copy().rotate(center, rotate_amt), 2.0, theme->background.colorSecondary);
-         drawLine(line.rotate(center, -rotate_amt), 2.0, theme->background.colorSecondary);
+         float s = 4;
+         float d = _menuDir == MenuDir::UP ? -2 : 2; //which way the point faces
+         drawLine({{center.x - s, center.y - d}, {center.x, center.y + d}}, 1.5, palette.textMuted);
+         drawLine({{center.x, center.y + d}, {center.x + s, center.y - d}}, 1.5, palette.textMuted);
 
          auto& font = theme->font;
 
@@ -152,27 +147,28 @@ namespace ReyEngine {
 
          //draw current item
          if (auto hasField = getCurrentField()){
-            drawText(hasField.value()->text, {1, textPosV}, font);
+            drawText(hasField.value()->text, {metrics.padX, textPosV}, font, getIsEnabled() ? palette.text : palette.textDisabled, font->size, font->spacing);
          }
 
          //draw if the menu is open
          if (_isOpen){
-            drawRectangle(_selectionMenuRect, Colors::gray);
+            theme->drawBox(_selectionMenuRect, palette.field, palette.border);
             for (unsigned int i=0; i < fields.size(); i++){
                auto& field = fields.at(i);
                auto& rect = _selectionMenuItemRects.at(i);
                if (field->highlighted){
-                  drawRectangle(rect, theme->foreground.colorHighlight);
+                  Rect<float> pill = {rect.x + 3, rect.y + 1, rect.width - 6, rect.height - 2};
+                  drawRectangleRounded(pill, Theme::roundness(pill, metrics.radius), metrics.segments, palette.hoverRow);
                }
-               drawText(field->text, rect.pos(), font);
+               drawText(field->text, {rect.x + metrics.padX, rect.y + (rect.height - font->size) / 2}, font, palette.text, font->size, font->spacing);
             }
          }
       }
 
    protected:
       void _init() override {
-         setMinSize(0,  theme->font->size);
-         setMaxSize(std::numeric_limits<float>::max(), theme->font->size);
+         setMinSize(0,  theme->font->size + theme->metrics.padY * 2);
+         setMaxSize(std::numeric_limits<float>::max(), theme->font->size + theme->metrics.padY * 2);
       }
       Handled _unhandled_input(const InputEvent& event) override {
          auto closeMenu = [this]() {
@@ -184,11 +180,11 @@ namespace ReyEngine {
          auto openMenu = [this]() {
             setModal(true);
             //build the menu rect
-            _selectionMenuRect = Rect<float>(getSelectionMenuPos(), {getWidth(), theme->font->size * fields.size()});
+            _selectionMenuRect = Rect<float>(getSelectionMenuPos(), {getWidth(), theme->metrics.rowHeight * fields.size()});
             //build the item rects
             _selectionMenuItemRects.clear();
             for (unsigned int i = 0; i < fields.size(); i++) {
-               fieldSelectionRectHeight = theme->font->size;
+               fieldSelectionRectHeight = theme->metrics.rowHeight;
                auto itemWidth = getRect().width;
                auto itemY = getRect().height + (i * fieldSelectionRectHeight);
                _selectionMenuItemRects.emplace_back(Rect<float>(getSelectionMenuPos() + Pos<float>(0, itemY - getHeight()), {itemWidth, fieldSelectionRectHeight}));
@@ -270,7 +266,7 @@ namespace ReyEngine {
       }
       [[nodiscard]] Pos<float> getSelectionMenuPos() {
          switch (_menuDir) {
-            case MenuDir::UP: return {0, -(theme->font->size * fields.size())};
+            case MenuDir::UP: return {0, -(theme->metrics.rowHeight * fields.size())};
             case MenuDir::DOWN: return {0, getHeight()};
          }
          throw std::runtime_error("Unhandled direction!");
