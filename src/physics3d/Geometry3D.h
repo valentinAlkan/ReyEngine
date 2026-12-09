@@ -2,6 +2,7 @@
 // The geometry the physics is built on: bounding boxes, triangles, and closest points and intersections between them,
 // segments, rays and capsules. Maths only, nothing of raylib (see ReyMath3D.h).
 #include <array>
+#include <cmath>
 #include <optional>
 #include "ReyMath3D.h"
 
@@ -27,7 +28,7 @@ namespace ReyEngine::Physics3D {
          return p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z && p.z <= hi.z;
       }
       /// where a ray (origin + direction * t) is inside the box: [tEnter, tExit], clipped to [0, maxT]; none if it misses
-      [[nodiscard]] std::optional<std::pair<float, float>> rayRange(const V3& origin, const V3& inverseDirection, float maxT) const;
+      [[nodiscard]] std::optional<std::pair<float, float>> rayRange(const V3& origin, const V3& direction, float maxT) const;
       [[nodiscard]] Box<float> toBox() const {return {Pos3<float>(lo), Size3<float>(hi - lo)};}
       static Aabb fromBox(const Box<float>& b){return {V3(b.min()), V3(b.max())};}
    };
@@ -62,6 +63,28 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] Aabb bounds() const {Aabb box; box.add(a); box.add(b); return box.grown(radius);}
       [[nodiscard]] Capsule moved(const V3& by) const {return {a + by, b + by, radius};}
    };
+
+   /// A box turned any way: its center, half its size along each of its axes, and those axes (unit vectors, at right
+   /// angles, its local x, y and z in world space).
+   struct Obb {
+      V3 center;
+      V3 halfExtents{0.5f, 0.5f, 0.5f};
+      std::array<V3, 3> axes{V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
+      [[nodiscard]] Aabb bounds() const {
+         const V3 reach(std::fabs(axes[0].x) * halfExtents.x + std::fabs(axes[1].x) * halfExtents.y + std::fabs(axes[2].x) * halfExtents.z,
+                        std::fabs(axes[0].y) * halfExtents.x + std::fabs(axes[1].y) * halfExtents.y + std::fabs(axes[2].y) * halfExtents.z,
+                        std::fabs(axes[0].z) * halfExtents.x + std::fabs(axes[1].z) * halfExtents.y + std::fabs(axes[2].z) * halfExtents.z);
+         return {center - reach, center + reach};
+      }
+   };
+
+   /// where a ray meets a solid's surface: how far along (in lengths of its direction), and the surface's outward normal
+   /// there. A ray starting inside meets it at 0, facing back along the ray.
+   struct RaySurfaceHit {float t; V3 normal;};
+   /// a ray (origin + direction * t) against a capsule: the first point of it, no further than maxT
+   [[nodiscard]] std::optional<RaySurfaceHit> rayCapsule(const V3& origin, const V3& direction, const Capsule& capsule, float maxT);
+   /// a ray against a turned box
+   [[nodiscard]] std::optional<RaySurfaceHit> rayObb(const V3& origin, const V3& direction, const Obb& box, float maxT);
 
    /// where a capsule and a triangle overlap: which way to push the capsule out (a unit vector), and how far
    struct Contact {

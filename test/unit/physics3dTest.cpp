@@ -166,5 +166,60 @@ int main(){
       }
       CHECK(same);
    }
+   {  // a ray against a capsule: its side, its ends, a miss, and from inside
+      const Capsule c{{0, 0, 0}, {0, 2, 0}, 0.5f};
+      auto side = rayCapsule({-5, 1, 0}, {1, 0, 0}, c, 100);
+      CHECK(side && near(side->t, 4.5f) && nearV(side->normal, {-1, 0, 0}));
+      auto top = rayCapsule({0, 10, 0}, {0, -1, 0}, c, 100);
+      CHECK(top && near(top->t, 7.5f) && nearV(top->normal, {0, 1, 0}));
+      auto slant = rayCapsule({-5, 2.3f, 0}, {1, 0, 0}, c, 100); //over the side, into the top's round
+      CHECK(slant && near(slant->t, 5 - std::sqrt(0.25f - 0.09f)) && slant->normal.y > 0.5f);
+      CHECK(!rayCapsule({-5, 1, 0}, {1, 0, 0}, c, 4)); //too short
+      CHECK(!rayCapsule({-5, 1, 0.6f}, {1, 0, 0}, c, 100)); //passes by
+      CHECK(!rayCapsule({-5, 1, 0}, {-1, 0, 0}, c, 100)); //away from it
+      auto inside = rayCapsule({0, 1, 0.1f}, {1, 0, 0}, c, 100);
+      CHECK(inside && inside->t == 0 && nearV(inside->normal, {-1, 0, 0}));
+      auto longer = rayCapsule({-5, 1, 0}, {2, 0, 0}, c, 100); //t is in lengths of the direction
+      CHECK(longer && near(longer->t, 2.25f));
+   }
+   {  // a ray against a turned box: which face, and its normal
+      const float s = std::sqrt(0.5f);
+      const Obb box{{0, 0, 0}, {1, 1, 1}, {V3(s, s, 0), V3(-s, s, 0), V3(0, 0, 1)}}; //turned 45 degrees about z
+      auto hit = rayObb({-5, 0, 0}, {1, 0, 0}, box, 100);
+      CHECK(hit && near(hit->t, 5 - std::sqrt(2.f)) && hit->normal.x < -0.7f);
+      auto face = rayObb({0, 0, 5}, {0, 0, -1}, box, 100);
+      CHECK(face && near(face->t, 4) && nearV(face->normal, {0, 0, 1}));
+      CHECK(!rayObb({-5, 1.5f, 0}, {1, 0, 0}, box, 100));
+      const Aabb b = box.bounds();
+      CHECK(near(b.hi.x, std::sqrt(2.f)) && near(b.lo.y, -std::sqrt(2.f)) && near(b.hi.z, 1));
+   }
+   {  // shapes in the world: the nearer of a wall and a shape wins, they move, masks and tags, and removing them
+      PhysicsWorld3D world;
+      world.addStaticBox(Aabb({-5, 0, -10}, {5, 3, -9}), 1, 100);                 //a wall at z = -9
+      const auto zone = world.addShape(Capsule{{0, 0.5f, -5}, {0, 1.5f, -5}, 0.3f}, 2, 7);
+      auto hit = world.raycast({0, 1, 0}, {0, 0, -1}, 50);
+      CHECK(hit && hit->collider == zone && hit->tag == 7 && near(hit->distance, 4.7f) && hit->triangle == NO_TRIANGLE);
+      CHECK(world.moveShape(zone, Capsule{{0, 0.5f, -12}, {0, 1.5f, -12}, 0.3f}));    //behind the wall now
+      hit = world.raycast({0, 1, 0}, {0, 0, -1}, 50);
+      CHECK(hit && hit->tag == 100 && near(hit->distance, 9));
+      world.moveShape(zone, Capsule{{0, 0.5f, -5}, {0, 1.5f, -5}, 0.3f});
+      hit = world.raycast({0, 1, 0}, {0, 0, -1}, 50, 1);                            //only layer 1: through it
+      CHECK(hit && hit->tag == 100);
+      const auto box = world.addShape(Obb{{0, 1, -3}, {0.2f, 0.2f, 0.2f}}, 2, 8);  //in front of the capsule
+      hit = world.raycast({0, 1, 0}, {0, 0, -1}, 50);
+      CHECK(hit && hit->collider == box && near(hit->distance, 2.8f) && nearV(hit->normal, {0, 0, 1}));
+      CHECK(world.shapeCount() == 2 && world.contains(box) && world.remove(box) && !world.contains(box));
+      hit = world.raycast({0, 1, 0}, {0, 0, -1}, 50);
+      CHECK(hit && hit->collider == zone);
+      CHECK(!world.overlaps(Capsule{{0, 0.5f, -5}, {0, 1.5f, -5}, 0.3f}, 1)); //shapes don't block characters (yet)
+      CHECK(!world.moveShape(9999, Capsule{}));
+   }
+   {  // shapes: an equal distance goes to the one added first, every time
+      PhysicsWorld3D world;
+      const auto first = world.addShape(Capsule{{0, 0, -5}, {0, 0, -5}, 1}, 1, 1);
+      world.addShape(Capsule{{0, 0, -5}, {0, 0, -5}, 1}, 1, 2);
+      auto hit = world.raycast({0, 0, 0}, {0, 0, -1}, 50);
+      CHECK(hit && hit->collider == first);
+   }
    return UnitTest::result();
 }

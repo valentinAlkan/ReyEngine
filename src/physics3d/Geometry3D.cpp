@@ -166,3 +166,80 @@ std::array<Triangle, 12> Physics3D::boxTriangles(const V3& lo, const V3& hi) {
    }
    return triangles;
 }
+
+/////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   /// the smaller t >= 0 where a ray meets a sphere, if it does
+   std::optional<float> raySphere(const V3& origin, const V3& direction, const V3& center, float radius) {
+      const V3 m = origin - center;
+      const float a = direction.dot(direction), b = m.dot(direction), c = m.dot(m) - radius * radius;
+      if (c <= 0) return 0.f;              //starts inside
+      if (b > 0 || a == 0) return {};      //outside and going away
+      const float discriminant = b * b - a * c;
+      if (discriminant < 0) return {};
+      return (-b - std::sqrt(discriminant)) / a;
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<RaySurfaceHit> Physics3D::rayCapsule(const V3& origin, const V3& direction, const Capsule& capsule, float maxT) {
+   const V3 axis = capsule.b - capsule.a;
+   const float r = capsule.radius;
+   // inside already?
+   if (const V3 out = origin - closestPointOnSegment(origin, capsule.a, capsule.b); out.dot(out) <= r * r) {
+      const V3 back = (direction * -1.f).normalize().value_or(V3(0, 1, 0));
+      return RaySurfaceHit{0, back};
+   }
+   std::optional<float> best;
+   // the side of the cylinder between the ends: the ray and the axis, with their parts along the axis taken out
+   const float axisLength2 = axis.dot(axis);
+   if (axisLength2 > 0) {
+      const V3 m = origin - capsule.a;
+      const V3 d = direction - axis * (direction.dot(axis) / axisLength2);
+      const V3 n = m - axis * (m.dot(axis) / axisLength2);
+      const float a = d.dot(d), b = n.dot(d), c = n.dot(n) - r * r;
+      const float discriminant = b * b - a * c;
+      if (a > 0 && discriminant >= 0) {
+         const float t = (-b - std::sqrt(discriminant)) / a;
+         const float along = (m + direction * t).dot(axis) / axisLength2;
+         if (t >= 0 && along >= 0 && along <= 1) best = t;
+      }
+   }
+   // and the ends
+   for (const V3& end : {capsule.a, capsule.b}) {
+      if (auto t = raySphere(origin, direction, end, r); t && (!best || *t < *best)) best = t;
+   }
+   if (!best || *best > maxT) return {};
+   const V3 point = origin + direction * *best;
+   const V3 normal = (point - closestPointOnSegment(point, capsule.a, capsule.b)).normalize().value_or(V3(0, 1, 0));
+   return RaySurfaceHit{*best, normal};
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<RaySurfaceHit> Physics3D::rayObb(const V3& origin, const V3& direction, const Obb& box, float maxT) {
+   // in the box's own frame, it's a slab test, keeping which slab it entered through
+   const V3 rel = origin - box.center;
+   const float o[3] = {rel.dot(box.axes[0]), rel.dot(box.axes[1]), rel.dot(box.axes[2])};
+   const float d[3] = {direction.dot(box.axes[0]), direction.dot(box.axes[1]), direction.dot(box.axes[2])};
+   const float h[3] = {box.halfExtents.x, box.halfExtents.y, box.halfExtents.z};
+   float tEnter = 0, tExit = maxT;
+   int enterAxis = -1;
+   float enterSign = 0;
+   for (int i = 0; i < 3; i++) {
+      if (d[i] == 0) {
+         if (o[i] < -h[i] || o[i] > h[i]) return {};
+         continue;
+      }
+      float t0 = (-h[i] - o[i]) / d[i], t1 = (h[i] - o[i]) / d[i];
+      float sign = -1; //entering through the -h face
+      if (t0 > t1) {std::swap(t0, t1); sign = 1;}
+      if (t0 > tEnter) {tEnter = t0; enterAxis = i; enterSign = sign;}
+      tExit = std::min(tExit, t1);
+      if (tEnter > tExit) return {};
+   }
+   if (enterAxis < 0) {
+      const V3 back = (direction * -1.f).normalize().value_or(V3(0, 1, 0));
+      return RaySurfaceHit{0, back}; //started inside
+   }
+   return RaySurfaceHit{tEnter, box.axes[enterAxis] * enterSign};
+}
