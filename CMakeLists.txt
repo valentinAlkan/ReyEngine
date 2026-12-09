@@ -10,6 +10,7 @@ option(REY_ENABLE_YAML "Enable YAML support" OFF)
 option(REY_ENABLE_LUA "Enable LUA support" OFF)
 option(REY_ENABLE_TIMESPEC_OPERATORS "Enable timespec operators" ON)
 option(REY_ENABLE_TESTS "Enable engine tests" OFF)
+option(REY_ENABLE_UNIT_TESTS "Build the engine's headless unit tests (run with ctest)" OFF)
 
 
 # Disable third-party install generation to avoid collision with custom install targets
@@ -110,6 +111,12 @@ add_library(ReyEngineComponentArgParse STATIC src/components/ArgParse.cpp)
 target_include_directories(ReyEngineComponentArgParse PUBLIC src/components)
 target_link_libraries(ReyEngineComponentArgParse PUBLIC ReyEngineComponentStringTools ReyEngineComponentLogger ReyEngineComponentFilesystem)
 
+# the 3D maths types (Vec3, Pos3, Size3, Box, Ray3D): header only, and nothing of raylib (see ReyMath3D.h)
+add_library(ReyEngineMath3D INTERFACE)
+target_include_directories(ReyEngineMath3D INTERFACE src/math src/components)
+target_link_libraries(ReyEngineMath3D INTERFACE ReyEngineComponentStringTools)
+target_compile_features(ReyEngineMath3D INTERFACE cxx_std_23)
+
 #add_library(ReyEngineComponentNetwork STATIC
 #    src/components/network/Network.cpp
 #    src/components/network/UDP.cpp
@@ -192,6 +199,8 @@ target_include_directories(ReyEngine2D PUBLIC
         src/components/easings
         src/thirdParty/font
 )
+
+target_link_libraries(ReyEngine2D ReyEngineMath3D) #plain signature, as the others for ReyEngine2D: transitive
 
 ##### ReyEngine3D
 add_library(ReyEngine3D STATIC
@@ -303,6 +312,20 @@ if(REY_ENABLE_TESTS)
 
     add_executable(3dTest test/3dtest.cpp)
     target_link_libraries(3dTest PUBLIC ReyEngine3D)
+endif()
+
+# Headless unit tests: no window, each a program whose exit code is how many checks failed. Run with ctest.
+if(REY_ENABLE_UNIT_TESTS)
+    message(STATUS "REY_ENABLE_UNIT_TESTS is ON. Building ReyEngine unit tests")
+    enable_testing()
+    # the maths types alone: proves ReyMath3D.h needs nothing of raylib
+    add_executable(ReyMath3DTest test/unit/math3dTest.cpp)
+    target_link_libraries(ReyMath3DTest PRIVATE ReyEngineMath3D)
+    add_test(NAME ReyMath3DTest COMMAND ReyMath3DTest)
+    # and against raylib: the conversions, and that they agree with raylib's own maths
+    add_executable(ReyMath3DRaylibTest test/unit/math3dRaylibTest.cpp)
+    target_link_libraries(ReyMath3DRaylibTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyMath3DRaylibTest COMMAND ReyMath3DRaylibTest)
 endif()
 
 ##########################################
