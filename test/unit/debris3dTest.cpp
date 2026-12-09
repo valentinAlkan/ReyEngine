@@ -1,5 +1,5 @@
 // Debris: falling, bouncing lower each time, settling a radius above the floor, sliding to a stop, off walls even when
-// fast, tumbling with its axes kept square, and staying put asleep.
+// fast, tumbling with its axes kept square, a long piece lying down, and staying put asleep.
 #include "Debris3D.h"
 #include "UnitTest.h"
 
@@ -63,6 +63,20 @@ int main(){
       for (int i = 0; i < 30; i++) d.step(w, FRAME);                //half a second: a quarter turn
       CHECK(square(d.getAxes()));
       CHECK((d.point({1, 0, 0}) - V3(0, 0, -1)).magnitude() < 0.02f);
+   }
+   {  // a long piece dropped standing: tips over, lies along the floor, and never puts an end through it
+      const PhysicsWorld3D w = floorWorld();
+      Debris3D d({0, 1, 0}, {}, {}, {.radius = 0.05f, .longAxis = {0, 1, 0.05f}, .halfLength = 0.3f});
+      float lowestEnd = 10;
+      for (int i = 0; i < 900 && !d.isAsleep(); i++) {
+         d.step(w, FRAME);
+         const V3 axis = d.getLongAxis();
+         lowestEnd = std::min(lowestEnd, std::min((d.getCenter() + axis * 0.3f).y, (d.getCenter() - axis * 0.3f).y));
+      }
+      CHECK(d.isAsleep());
+      CHECK(std::fabs(d.getLongAxis().y) < 0.1f && near(d.getLongAxis().magnitude(), 1, 1e-3));
+      CHECK(near(d.getCenter().y, 0.05f, 0.03));
+      CHECK(lowestEnd > -0.02f);
    }
    {  // asleep, it stays put
       const PhysicsWorld3D w = floorWorld();

@@ -8,6 +8,7 @@ namespace {
    constexpr float MAX_STEP = 1.f / 120;  //longer frames are taken in steps of this
    constexpr int MAX_BOUNCES = 3;         //surfaces met in one step, at most
    constexpr float GROUND_GAP = 0.01f;    //this close under it, it's on the ground
+   constexpr float LYING = 0.08f;         //a long piece this little upright (its axis' height, of 1) is lying down
    constexpr float REST_BOUNCE = 0.4f;    //bouncing off the ground slower than this (metres a second), it doesn't
 }
 
@@ -17,6 +18,7 @@ Debris3D::Debris3D(const V3& center, const V3& velocity, const V3& spin, const D
 , _center(center)
 , _velocity(velocity)
 , _spin(spin)
+, _longAxis(settings.halfLength > 0 ? settings.longAxis.normalize().value_or(V3()) : V3())
 {}
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -69,12 +71,22 @@ void Debris3D::step(const PhysicsWorld3D& world, float dt) {
          left *= 1 - travel / length;
          bounceOff(hit->normal);
       }
-      // what's under it (met edge on, or grazed, the way ahead misses): out of it, and off it
+      // What's under it (met edge on, or grazed, the way ahead misses): out of it, and off it. A long piece stands as
+      // high as its lower end reaches.
+      const V3 axis = getLongAxis();
+      const float tilt = axis.y;
+      const float clearance = std::max(r, _settings.halfLength * std::fabs(tilt));
       bool grounded = false;
-      if (const auto below = world.raycast(_center, {0, -1, 0}, r + GROUND_GAP, _settings.mask); below && below->normal.y > 0.7f) {
-         if (below->distance < r) _center.y += r - below->distance;
+      if (const auto below = world.raycast(_center, {0, -1, 0}, clearance + GROUND_GAP, _settings.mask); below && below->normal.y > 0.7f) {
+         if (below->distance < clearance) _center.y += clearance - below->distance;
          bounceOff(below->normal);
          grounded = true;
+      }
+      const bool lying = _settings.halfLength <= 0 || std::fabs(tilt) < LYING;
+      if (grounded && !lying) {
+         // tipping over: turned about the level line across it, down, the faster the more upright
+         const V3 across = axis.cross({0, 1, 0}).normalize().value_or(V3(1, 0, 0));
+         _spin = across * (tilt > 0 ? -1.f : 1.f) * _settings.layDownSpeed * std::min(1.f, 3 * std::fabs(tilt));
       }
       if (grounded) {
          // too small a bounce to see: resting; and slowed along the ground, till it stops
@@ -83,8 +95,8 @@ void Debris3D::step(const PhysicsWorld3D& world, float dt) {
          const float speed = along.magnitude();
          if (speed > 0) along = along * (std::max(0.f, speed - _settings.rollingDrag * h) / speed);
          _velocity = {along.x, _velocity.y, along.z};
-         _spin = _spin * std::max(0.f, 1 - 3 * h);
-         if (_velocity.magnitude() < _settings.sleepSpeed) {
+         if (lying) _spin = _spin * std::max(0.f, 1 - 3 * h);
+         if (lying && _velocity.magnitude() < _settings.sleepSpeed) {
             _velocity = {};
             _spin = {};
             _asleep = true;

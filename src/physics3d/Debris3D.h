@@ -12,6 +12,11 @@ namespace ReyEngine::Physics3D {
       float spinDamping = 0.4f;     //of its spin, how much each bounce takes off
       float sleepSpeed = 0.12f;     //slower than this on the ground, it settles and stops
       uint32_t mask = ALL_LAYERS;   //what it bounces off
+      /// A long piece (an arm, a plank): its length along this axis (as it starts, in world space; zero for a ball), half
+      /// of it each way of its centre. On the ground, it tips over to lie along it, its ends kept out of the ground.
+      V3 longAxis;
+      float halfLength = 0;
+      float layDownSpeed = 5;       //radians a second it tips over at, on the ground
    };
 
    /// A loose piece thrown about for show (a gib, a shell casing, rubble): it falls, tumbles, bounces off the world's
@@ -28,6 +33,8 @@ namespace ReyEngine::Physics3D {
       /// where a point that was at local, relative to where it started, is now
       [[nodiscard]] V3 point(const V3& fromStart) const {return _center + _axes[0] * fromStart.x + _axes[1] * fromStart.y + _axes[2] * fromStart.z;}
       [[nodiscard]] bool isAsleep() const {return _asleep;}
+      /// its long axis now (unit; zero for a ball)
+      [[nodiscard]] V3 getLongAxis() const {return point(_longAxis) - _center;}
       [[nodiscard]] const DebrisSettings& getSettings() const {return _settings;}
    private:
       void turn(float dt);
@@ -36,6 +43,7 @@ namespace ReyEngine::Physics3D {
       DebrisSettings _settings;
       V3 _center, _velocity, _spin;   //spin: radians a second, about its axis
       std::array<V3, 3> _axes{V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
+      V3 _longAxis;                   //unit, as it started
       bool _asleep = false;
    };
 }
