@@ -145,6 +145,17 @@ std::optional<V3> CharacterController3D::groundUnder(const V3& feet) const {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+std::optional<float> CharacterController3D::groundHeightUnder(const V3& feet) const {
+   if (!_world) return {};
+   const V3 probed = feet - V3(0, _settings.groundProbe, 0);
+   std::optional<float> highest;
+   for (auto& c : _world->contacts(capsuleAt(probed), _settings.mask)) {
+      if (isGround(c, probed)) highest = std::max(highest.value_or(c.point.y), c.point.y);
+   }
+   return highest;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 std::optional<V3> CharacterController3D::dropOnto(const V3& feet, float distance) const {
    // down in pieces no longer than half the radius, so it can't drop through a thin floor
    const int pieces = std::max(1, (int)std::ceil(distance / (_settings.radius * 0.5f)));
@@ -194,8 +205,11 @@ MoveResult CharacterController3D::move(const V3& velocity, float dt) {
          Slide across = slide(raised, flat(velocity), dt, true);
          if (auto landed = dropOnto(across.feet, climbed + _settings.groundProbe)) {
             const float before = flat(moved.feet - start).magnitude(), after = flat(*landed - start).magnitude();
+            // what it's standing on must be no more than a step up (not just its feet: perched on the edge of
+            // something higher, it would ride up onto it after)
             const float rise = landed->y - start.y;
-            if (after > before + 1e-4f && rise > _settings.skin * 2 && rise <= _settings.stepHeight + _settings.skin * 2) {
+            const float groundRise = groundHeightUnder(*landed).value_or(landed->y) - start.y;
+            if (after > before + 1e-4f && rise > _settings.skin * 2 && groundRise <= _settings.stepHeight + _settings.skin * 2) {
                moved.feet = *landed;
                moved.velocity = V3(across.velocity.x, std::max(0.f, velocity.y), across.velocity.z);
                moved.hitWall = across.hitWall;

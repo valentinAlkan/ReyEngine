@@ -69,6 +69,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::optional<V3> dropOnto(const V3& feet, float distance) const;
       /// the walkable ground just under feet, if any: its normal
       [[nodiscard]] std::optional<V3> groundUnder(const V3& feet) const;
+      /// the highest point of the ground just under feet that it's standing on (a step's edge, say), if any
+      [[nodiscard]] std::optional<float> groundHeightUnder(const V3& feet) const;
       /// take out of velocity whatever goes into a surface
       void clip(V3& velocity, const std::vector<V3>& planes) const;
       /// Whether a contact is ground the capsule at feet stands on: walkable by its face (so a step's top edge is ground,

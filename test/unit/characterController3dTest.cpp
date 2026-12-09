@@ -96,7 +96,7 @@ int main(){
    {  // a low step is walked up; a high one stops it
       auto world = flatWorld();
       world.addStaticBox(Aabb({-1.5f, 0, -10}, {1.5f, 0.3f, -3}));  //0.3 high
-      world.addStaticBox(Aabb({8.5f, 0, -10}, {11.5f, 0.7f, -3}));  //0.7 high
+      world.addStaticBox(Aabb({8.5f, 0, -10}, {11.5f, 0.6f, -3}));  //0.6 high: a step and a bit (once rode up its edge)
       Walker low(world, {0, 0, 0});
       low.run({0, 0, -5}, 1.5f);
       CHECK(low.feet().z < -4 && near(low.feet().y, 0.3f, 0.02) && low.body.isOnGround());
