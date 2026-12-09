@@ -6,7 +6,9 @@ namespace ReyEngine::Physics3D {
    struct CharacterSettings {
       float radius = 0.4f;
       float height = 1.8f;           //feet to the top of the head: the capsule's full length
-      float stepHeight = 0.45f;      //ledges up to this high are walked up without jumping, and down without falling
+      float stepHeight = 0.45f;      //ledges up to this high are stepped up onto without jumping, and down without falling
+      float perchRadius = 0.15f;     //stands on an edge up to this far from its middle; further out, only if there's
+                                     //ground within a step under its middle too (stairs), else it slides off (a crate)
       float maxSlopeDegrees = 46;    //steeper than this is a wall: it can't be stood on, and is slid down
       float skin = 0.005f;           //kept this far off what it touches, so a resting character isn't overlapping
       float groundProbe = 0.06f;     //on the ground if it's within this of walkable ground
@@ -20,7 +22,8 @@ namespace ReyEngine::Physics3D {
       V3 groundNormal{0, 1, 0};
       bool hitWall = false;     //something too steep to stand on stopped some of the move
       bool hitCeiling = false;
-      bool stepped = false;     //it walked up a step
+      bool stepped = false;     //it stepped up or down
+      float stepRise = 0;       //how far stepping moved it, up (+) or down (-), all at once: for easing the view over
    };
 
    /// Moves a capsule shaped body (a player, an NPC) through a PhysicsWorld3D the way a person moves: sliding along
@@ -32,6 +35,11 @@ namespace ReyEngine::Physics3D {
    /// overlaps: at a physics step of 1/120 s that's anything slower than 24 m/s (radius 0.4) in one piece, and faster
    /// moves take more pieces, so it can't pass through walls. Walkable ground pushes it straight up, never along the
    /// slope, so it doesn't creep downhill when standing.
+   ///
+   /// Steps are as in Quake: an edge no more than stepHeight above the feet, with a top flat enough to stand on, is
+   /// stepped up onto at once, the moment the body meets it (and stepped down from at once, walking off it); anything
+   /// higher is a wall. The body stands on an edge as if flat-bottomed, its feet level with it, not sagging round it.
+   /// Since that's a sudden jump, MoveResult::stepRise says how far, for whatever draws the view to ease it.
    class CharacterController3D {
    public:
       explicit CharacterController3D(const PhysicsWorld3D* world = nullptr, const CharacterSettings& settings = {});
@@ -59,29 +67,36 @@ namespace ReyEngine::Physics3D {
       struct Slide {
          V3 feet, velocity;
          bool hitWall = false, hitCeiling = false;
+         float stepped = 0;
       };
       /// move by velocity * dt in pieces, pushing out and sliding along what's met
       [[nodiscard]] Slide slide(V3 feet, V3 velocity, float dt, bool grounded) const;
-      /// Push the capsule at feet out of what it overlaps; the normals pushed off, added to planes. Grounded, what's too
-      /// steep to stand on is treated as upright: walking into it mustn't lift the body up it.
-      void depenetrate(V3& feet, std::vector<V3>* planes, bool& hitWall, bool& hitCeiling, bool grounded) const;
+      /// Push the capsule at feet out of what it overlaps; the normals pushed off, added to planes; how far it stepped
+      /// up onto edges, added to stepped. Grounded, what's too steep to stand on (or too high to step onto) is treated
+      /// as upright: walking into it mustn't lift the body up it.
+      void depenetrate(V3& feet, std::vector<V3>* planes, bool& hitWall, bool& hitCeiling, bool grounded, float* stepped = nullptr, bool farEdges = true) const;
       /// lower feet by up to distance onto walkable ground: where it lands, if it does
       [[nodiscard]] std::optional<V3> dropOnto(const V3& feet, float distance) const;
-      /// the walkable ground just under feet, if any: its normal
-      [[nodiscard]] std::optional<V3> groundUnder(const V3& feet) const;
-      /// the highest point of the ground just under feet that it's standing on (a step's edge, say), if any
-      [[nodiscard]] std::optional<float> groundHeightUnder(const V3& feet) const;
+      /// the walkable ground no more than probe under feet (groundProbe, unless said), if any: its normal
+      [[nodiscard]] std::optional<V3> groundUnder(const V3& feet, std::optional<float> probe = {}) const;
       /// take out of velocity whatever goes into a surface
       void clip(V3& velocity, const std::vector<V3>& planes) const;
       /// Whether a contact is ground the capsule at feet stands on: walkable by its face (so a step's top edge is ground,
-      /// though the rounded bottom meets it at a slant), under the bottom of the capsule, and no higher than a step.
-      [[nodiscard]] bool isGround(const Contact& contact, const V3& feet) const;
+      /// though the rounded bottom meets it at a slant), no higher than a step, and (an edge) within the perch radius
+      /// or with ground a step under the body's middle (unless farEdges is false: stepping down, the edge it's walked
+      /// off is beyond the perch radius, and mustn't hold it up).
+      [[nodiscard]] bool isGround(const Contact& contact, const V3& feet, bool farEdges = true) const;
+      /// whether there's walkable ground within the perch radius of the middle, no more than a step under feet
+      [[nodiscard]] bool middleSupported(const V3& feet) const;
+      /// whether a contact is with a triangle's face, rather than an edge or corner of it
+      [[nodiscard]] static bool onFace(const Contact& contact){return contact.normal.dot(contact.faceNormal) > 0.999f;}
       /// how far straight up the capsule at feet must go to be clear of ground it's in
       [[nodiscard]] float groundPush(const Contact& contact, const V3& feet) const;
 
       const PhysicsWorld3D* _world;
       CharacterSettings _settings;
       float _walkableY;
+      float _maxSlopeTangent; //how far down the steepest walkable slope goes, for each metre across
       float _height;
       V3 _feet;
       bool _onGround = false;

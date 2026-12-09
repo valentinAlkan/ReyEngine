@@ -184,6 +184,60 @@ int main(){
       auto result = falling.move({0, -200, 0}, 0.5f);
       CHECK(result.onGround && falling.getFeet().y > -0.01f);
    }
+   {  // Quake-style steps: up a step at once, in one move, and down one at once too, and stepRise says how far
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-1.5f, 0, -10}, {1.5f, 0.3f, -3}));
+      Walker w(world, {0, 0, 0});
+      float rise = 0;
+      int moves = 0;
+      for (int i = 0; i < 120 && w.feet().y < 0.2f; i++) {w.run({0, 0, -5}, STEP); rise = w.last.stepRise; moves++;}
+      CHECK(w.last.stepped && near(rise, 0.3f, 0.01) && near(w.feet().y, 0.3f, 0.01) && w.body.isOnGround());
+      w.run({0, 0, -5}, 0.5f);
+      Walker down(world, {0, 0.3f, -5});
+      down.run({}, 0.1f);
+      float fell = 0;
+      for (int i = 0; i < 240 && down.feet().y > 0.1f; i++) {down.run({0, 0, 5}, STEP); fell = down.last.stepRise;}
+      CHECK(down.last.stepped && near(fell, -0.3f, 0.01) && down.feet().y < 0.02f && down.body.isOnGround());
+   }
+   {  // the step height is what it says: 0.44 is stepped up, 0.46 isn't
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-1.5f, 0, -10}, {1.5f, 0.44f, -3}));
+      world.addStaticBox(Aabb({8.5f, 0, -10}, {11.5f, 0.46f, -3}));
+      Walker low(world, {0, 0, 0}), high(world, {10, 0, 0});
+      low.run({0, 0, -5}, 1.5f);
+      high.run({0, 0, -5}, 1.5f);
+      CHECK(near(low.feet().y, 0.44f, 0.02) && low.feet().z < -4);
+      CHECK(high.feet().y < 0.02f && near(high.feet().z, -3 + 0.4f, 0.03));
+   }
+   {  // perching: on a crate's edge near the middle it stands; with its middle well past the edge, it slides off
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-1, 0, -1}, {1, 1, 1}));
+      Walker near_(world, {0, 1, 1.1f});      //middle 0.1 past the edge
+      near_.run({}, 1);
+      CHECK(near(near_.feet().y, 1, 0.01) && near_.body.isOnGround());
+      Walker far(world, {0, 1, 1.3f});        //0.3 past it: nothing a step under its middle
+      far.run({}, 1);
+      CHECK(far.feet().y < 0.02f && far.feet().z > 1.39f && far.body.isOnGround());
+   }
+   {  // stood on stairs with its middle out over the step below: that holds it up (it's a step down), so it stays
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-1.5f, 0, -10}, {1.5f, 0.25f, -3}));
+      Walker w(world, {0, 0.25f, -2.7f});     //middle 0.3 past the edge, over the floor a step below
+      w.run({}, 1);
+      CHECK(near(w.feet().y, 0.25f, 0.01) && w.body.isOnGround());
+   }
+   {  // running down a walkable slope keeps to it, smoothly: never in the air, never stepping
+      auto world = flatWorld();
+      addRamp(world, 40, 0);
+      Walker w(world, {0, 7, -7});      //dropped onto it, 5.9 up
+      w.run({}, 1);
+      const float top = w.feet().y;
+      bool grounded = true, stepped = false;
+      for (int i = 0; i < 120; i++) {w.run({0, 0, 9}, STEP); grounded &= w.body.isOnGround(); stepped |= w.last.stepped;}
+      const float a = 40 * std::numbers::pi_v<float> / 180;
+      CHECK(near(top, 7 * std::tan(a) + 0.4f / std::cos(a) - 0.4f, 0.01)); //resting on it (the round bottom), not hovering
+      CHECK(grounded && !stepped && w.feet().y < 0.02f);
+   }
    {  // the same walk twice, the same to the last bit
       auto run = [](){
          auto world = flatWorld();
