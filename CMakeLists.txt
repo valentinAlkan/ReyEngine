@@ -174,6 +174,26 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/math/ReyMath3D.h
 )
 
+# 3D skeletal animation: skeletons, clips, poses, blending, layers, and pose modifiers (IK, ragdolls, to come). Maths
+# only, nothing of raylib, and deterministic: what hangs off bones (hit zones) is simulation. Drawing skinned meshes is
+# ReyEngine3D's.
+add_library(ReyEngineComponentAnimation3D STATIC
+    src/animation3d/Skeleton.cpp
+    src/animation3d/Pose.cpp
+    src/animation3d/AnimationClip.cpp
+    src/animation3d/Animator.cpp
+)
+target_include_directories(ReyEngineComponentAnimation3D PUBLIC src/animation3d)
+target_link_libraries(ReyEngineComponentAnimation3D PUBLIC ReyEngineMath3D ReyEngineDMath)
+target_compile_options(ReyEngineComponentAnimation3D PRIVATE -ffp-contract=off)
+rey_dmath_guard(ReyEngineComponentAnimation3D
+    src/animation3d/AnimMath3D.h
+    src/animation3d/Skeleton.cpp src/animation3d/Skeleton.h
+    src/animation3d/Pose.cpp src/animation3d/Pose.h
+    src/animation3d/AnimationClip.cpp src/animation3d/AnimationClip.h
+    src/animation3d/Animator.cpp src/animation3d/Animator.h
+)
+
 #add_library(ReyEngineComponentNetwork STATIC
 #    src/components/network/Network.cpp
 #    src/components/network/UDP.cpp
@@ -388,6 +408,11 @@ if(REY_ENABLE_UNIT_TESTS)
     target_link_libraries(ReyDMathTest PRIVATE ReyEngineDMath)
     target_compile_options(ReyDMathTest PRIVATE -ffp-contract=off)
     add_test(NAME ReyDMathTest COMMAND ReyDMathTest)
+    # skeletal animation, without raylib
+    add_executable(ReyAnimation3DTest test/unit/animation3dTest.cpp)
+    target_link_libraries(ReyAnimation3DTest PRIVATE ReyEngineComponentAnimation3D)
+    target_compile_options(ReyAnimation3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyAnimation3DTest COMMAND ReyAnimation3DTest)
     # the fixed physics step, and the _physics_process hook
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
