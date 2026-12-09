@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <vector>
 #include "Canvas.h"
 #include "Light3D.h"
@@ -84,12 +85,14 @@ namespace ReyEngine {
       // GPU resources, created lazily on first render since they need a GL context
       bool _gpuLoaded = false;
       std::shared_ptr<ReyShader> _lightShader;
+      std::shared_ptr<ReyShader> _skinnedLightShader, _skinnedFlatShader; //for skinned meshes, lit and not
       template <typename T> using Uniform = ReyShader::ShaderValue<ReyShader::Uniform, T>;
-      struct {
+      struct LightUniforms {
          Uniform<Vec3<float>> viewPos, ambient, lightVector, lightColor;
          Uniform<int> lightCount, lightType;
          Uniform<float> lightRange;
-      } _uniforms;
+      };
+      std::array<LightUniforms, 2> _uniforms; //the light shader's, and the skinned light shader's
       friend class Node3D;
    };
 }

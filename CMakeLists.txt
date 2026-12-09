@@ -306,6 +306,7 @@ add_library(ReyEngine3D STATIC
         src/3d/Node3D.cpp
         src/3d/MeshInstance3D.cpp
         src/3d/LineMesh3D.cpp
+        src/3d/SkinnedModel3D.cpp
 )
 
 # most stuff is linked against and included with ReyEngine2D already. Since ReyEngine3D is linked against ReyEngine2D,
@@ -314,7 +315,7 @@ target_include_directories(ReyEngine3D PUBLIC
         src/3d
 )
 
-target_link_libraries(ReyEngine3D PUBLIC ReyEngine2D)
+target_link_libraries(ReyEngine3D PUBLIC ReyEngine2D ReyEngineComponentAnimation3DGltf)
 
 target_compile_features(ReyEngine2D PUBLIC cxx_std_23)
 target_compile_options(ReyEngine2D PUBLIC -pthread)
