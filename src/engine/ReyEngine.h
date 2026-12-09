@@ -1944,6 +1944,11 @@ namespace ReyEngine {
    template <typename T> constexpr inline Box<T>::operator BoundingBox() const {return {min(), max()};}
    inline Ray3D::Ray3D(const Ray& r): origin(r.position), direction(r.direction){}
    inline Ray3D::operator Ray() const {return {origin, direction};}
+   inline Ray3D Ray3D::transform(const Matrix& m) const {
+      auto newOrigin = origin.transform(m);
+      auto newDirection = Vec3<R_FLOAT>(Pos3<R_FLOAT>(origin + direction).transform(m) - newOrigin);
+      return {newOrigin, newDirection.normalize().value_or(direction)};
+   }
 
    struct ColorRGBA {
       ColorRGBA(): r(0), g(0), b(0), a(255){}

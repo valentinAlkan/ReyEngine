@@ -335,11 +335,7 @@ namespace ReyEngine {
       inline operator Ray() const; //(ReyEngine.h)
       [[nodiscard]] constexpr inline Pos3<R_FLOAT> at(R_FLOAT distance) const {return Pos3<R_FLOAT>(origin + direction * distance);}
       /// the same ray, expressed in another space
-      [[nodiscard]] inline Ray3D transform(const Matrix& m) const {
-         auto newOrigin = origin.transform(m);
-         auto newDirection = Vec3<R_FLOAT>(Pos3<R_FLOAT>(origin + direction).transform(m) - newOrigin);
-         return {newOrigin, newDirection.normalize().value_or(direction)};
-      }
+      [[nodiscard]] inline Ray3D transform(const Matrix& m) const; //(ReyEngine.h)
       /// distance along the ray to where it enters the box, if it hits it; from inside, to where it leaves. Distances
       /// are in lengths of direction (as raylib's GetRayCollisionBox)
       [[nodiscard]] inline std::optional<R_FLOAT> intersects(const Box<R_FLOAT>& box) const {

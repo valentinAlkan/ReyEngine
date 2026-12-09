@@ -117,6 +117,19 @@ target_include_directories(ReyEngineMath3D INTERFACE src/math src/components)
 target_link_libraries(ReyEngineMath3D INTERFACE ReyEngineComponentStringTools)
 target_compile_features(ReyEngineMath3D INTERFACE cxx_std_23)
 
+# 3D physics: collision geometry, a tree to find it fast, the world of colliders and its queries (rays, capsules), and
+# a character controller. Maths only, nothing of raylib, so it builds and tests headless. Kept apart from any 2D physics.
+add_library(ReyEngineComponentPhysics3D STATIC
+    src/physics3d/Geometry3D.cpp
+    src/physics3d/Bvh3D.cpp
+    src/physics3d/PhysicsWorld3D.cpp
+    src/physics3d/CharacterController3D.cpp
+)
+target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
+target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D)
+# a replay must play out the same, so a*b+c is never fused into one differently rounded operation
+target_compile_options(ReyEngineComponentPhysics3D PRIVATE -ffp-contract=off)
+
 #add_library(ReyEngineComponentNetwork STATIC
 #    src/components/network/Network.cpp
 #    src/components/network/UDP.cpp
@@ -330,6 +343,13 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
     add_test(NAME ReyFixedStepTest COMMAND ReyFixedStepTest)
+    # 3D physics, without raylib: geometry, the tree, the world's queries, and the character controller
+    add_executable(ReyPhysics3DTest test/unit/physics3dTest.cpp)
+    target_link_libraries(ReyPhysics3DTest PRIVATE ReyEngineComponentPhysics3D)
+    add_test(NAME ReyPhysics3DTest COMMAND ReyPhysics3DTest)
+    add_executable(ReyCharacterController3DTest test/unit/characterController3dTest.cpp)
+    target_link_libraries(ReyCharacterController3DTest PRIVATE ReyEngineComponentPhysics3D)
+    add_test(NAME ReyCharacterController3DTest COMMAND ReyCharacterController3DTest)
 endif()
 
 ##########################################
