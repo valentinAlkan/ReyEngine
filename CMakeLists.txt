@@ -117,6 +117,43 @@ target_include_directories(ReyEngineMath3D INTERFACE src/math src/components)
 target_link_libraries(ReyEngineMath3D INTERFACE ReyEngineComponentStringTools)
 target_compile_features(ReyEngineMath3D INTERFACE cxx_std_23)
 
+# Deterministic maths (see src/dmath/DMath.h): sin, cos, atan, atan2 and hypot that give the same bits on every
+# platform, for anything a replay or a network game must play out the same. CORE-MATH's correctly rounded functions (MIT
+# licence), with their fused multiply-adds pointed at our own exact ones rather than the C library's (see
+# src/dmath/builtins.h). No contraction into hardware FMA, in them or in what uses them: a*b+c must be rounded twice
+# everywhere, or not at all everywhere. From fob.
+set(REY_DMATH_CORE_MATH
+    src/dmath/core-math/sinf.c
+    src/dmath/core-math/cosf.c
+    src/dmath/core-math/atanf.c
+    src/dmath/core-math/atan2f.c
+    src/dmath/core-math/hypotf.c
+)
+add_library(ReyEngineDMath STATIC ${REY_DMATH_CORE_MATH} src/dmath/support.c)
+set_target_properties(ReyEngineDMath PROPERTIES C_STANDARD 11)
+target_include_directories(ReyEngineDMath PUBLIC src/dmath)
+target_compile_options(ReyEngineDMath PRIVATE -ffp-contract=off -fno-fast-math)
+set_source_files_properties(${REY_DMATH_CORE_MATH} PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/dmath/builtins.h")
+
+# rey_dmath_guard(<target> <file>...): before <target> builds, whenever one of the files has changed, fail if any calls
+# the C library's maths (std::sin and the rest) instead of DMath (see cmake/DMathGuard.cmake). For a simulation's
+# sources, which must play out the same everywhere. Paths are from the calling CMakeLists.txt's directory.
+set(REY_DMATH_GUARD_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DMathGuard.cmake" CACHE INTERNAL "")
+function(rey_dmath_guard target)
+    list(TRANSFORM ARGN PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/" OUTPUT_VARIABLE paths)
+    list(JOIN paths "|" files)
+    set(stamp "${CMAKE_CURRENT_BINARY_DIR}/${target}_dmath_guard.stamp")
+    add_custom_command(
+        OUTPUT ${stamp}
+        COMMAND ${CMAKE_COMMAND} "-DFILES=${files}" -DSTAMP=${stamp} -P ${REY_DMATH_GUARD_SCRIPT}
+        DEPENDS ${paths} ${REY_DMATH_GUARD_SCRIPT}
+        COMMENT "Checking ${target}'s simulation code uses DMath"
+        VERBATIM
+    )
+    add_custom_target(${target}_dmath_guard DEPENDS ${stamp})
+    add_dependencies(${target} ${target}_dmath_guard)
+endfunction()
+
 # 3D physics: collision geometry, a tree to find it fast, the world of colliders and its queries (rays, capsules), and
 # a character controller. Maths only, nothing of raylib, so it builds and tests headless. Kept apart from any 2D physics.
 add_library(ReyEngineComponentPhysics3D STATIC
@@ -126,9 +163,16 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/CharacterController3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
-target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D)
-# a replay must play out the same, so a*b+c is never fused into one differently rounded operation
+target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
+# a replay must play out the same: a*b+c is never fused into one differently rounded operation, and its maths is DMath's
 target_compile_options(ReyEngineComponentPhysics3D PRIVATE -ffp-contract=off)
+rey_dmath_guard(ReyEngineComponentPhysics3D
+    src/physics3d/Geometry3D.cpp src/physics3d/Geometry3D.h
+    src/physics3d/Bvh3D.cpp src/physics3d/Bvh3D.h
+    src/physics3d/PhysicsWorld3D.cpp src/physics3d/PhysicsWorld3D.h
+    src/physics3d/CharacterController3D.cpp src/physics3d/CharacterController3D.h
+    src/math/ReyMath3D.h
+)
 
 #add_library(ReyEngineComponentNetwork STATIC
 #    src/components/network/Network.cpp
@@ -339,6 +383,11 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyMath3DRaylibTest test/unit/math3dRaylibTest.cpp)
     target_link_libraries(ReyMath3DRaylibTest PRIVATE ReyEngine2D)
     add_test(NAME ReyMath3DRaylibTest COMMAND ReyMath3DRaylibTest)
+    # deterministic maths: the same answers, to the bit, as when it was written (so as on every other platform)
+    add_executable(ReyDMathTest test/unit/dmathTest.cpp)
+    target_link_libraries(ReyDMathTest PRIVATE ReyEngineDMath)
+    target_compile_options(ReyDMathTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyDMathTest COMMAND ReyDMathTest)
     # the fixed physics step, and the _physics_process hook
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)

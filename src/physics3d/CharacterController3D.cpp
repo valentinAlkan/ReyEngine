@@ -1,4 +1,5 @@
 #include "CharacterController3D.h"
+#include "DMath.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,8 +18,8 @@ namespace {
 CharacterController3D::CharacterController3D(const PhysicsWorld3D* world, const CharacterSettings& settings)
 : _world(world)
 , _settings(settings)
-, _walkableY(std::cos(settings.maxSlopeDegrees * std::numbers::pi_v<float> / 180))
-, _maxSlopeTangent(std::tan(settings.maxSlopeDegrees * std::numbers::pi_v<float> / 180))
+, _walkableY(DMath::cos(settings.maxSlopeDegrees * std::numbers::pi_v<float> / 180))
+, _maxSlopeTangent(DMath::sin(settings.maxSlopeDegrees * std::numbers::pi_v<float> / 180) / _walkableY)
 , _height(std::max(settings.height, settings.radius * 2))
 {}
 
@@ -87,7 +88,7 @@ bool CharacterController3D::middleSupported(const V3& feet) const {
       std::array<V3, RAYS + 1> dirs{};
       for (int i = 0; i < RAYS; i++) {
          const float a = 2 * std::numbers::pi_v<float> * i / RAYS;
-         dirs[i + 1] = {std::cos(a), 0, std::sin(a)};
+         dirs[i + 1] = {DMath::cos(a), 0, DMath::sin(a)};
       }
       return dirs;
    }();
@@ -191,7 +192,7 @@ std::optional<V3> CharacterController3D::groundUnder(const V3& feet, std::option
       std::array<V3, RAYS> dirs;
       for (int i = 0; i < RAYS; i++) {
          const float a = 2 * std::numbers::pi_v<float> * i / RAYS;
-         dirs[i] = {std::cos(a), 0, std::sin(a)};
+         dirs[i] = {DMath::cos(a), 0, DMath::sin(a)};
       }
       return dirs;
    }();
