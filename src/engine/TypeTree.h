@@ -132,10 +132,28 @@ namespace ReyEngine::Internal::Tree {
       void setProcess(bool);
       void setProcess(std::function<void()> fx){_processCB = fx; setProcess(true);}
       [[nodiscard]] bool isProcessed() const {return _isProcessed;}
+
+      /// Physics processing: called at a fixed rate (see getPhysicsStep, FixedStep), however fast frames come, so
+      /// whatever moves things and checks for collisions does just the same at any frame rate. A frame can have none
+      /// of these calls or several. They come before the frame's _process calls, in the order nodes asked for them.
+      /// Draw what moves here between where it was and where it is, by getPhysicsInterpolation.
+      virtual void _physics_process(float step){if (_physicsProcessCB) _physicsProcessCB(step);} //by default, we call the physicsProcessCB
+      void setPhysicsProcess(bool);
+      void setPhysicsProcess(std::function<void(float step)> fx){_physicsProcessCB = fx; setPhysicsProcess(true);}
+      [[nodiscard]] bool isPhysicsProcessed() const {return _isPhysicsProcessed;}
+      /// what's on the physics process list: one to a Processable, handing the step on to it
+      struct PhysicsProcessor {
+         Processable* owner;
+         void _process(float step){owner->_physics_process(step);}
+      };
    protected:
       std::function<void()> _processCB;
       bool _wantsProcess = false;
       bool _isProcessed = false;
+      std::function<void(float)> _physicsProcessCB;
+      bool _isPhysicsProcessed = false;
+   private:
+      PhysicsProcessor _physicsProcessor{this};
    };
 
    static std::unique_ptr<ProcessList<Processable>> _processList;
@@ -324,6 +342,7 @@ namespace ReyEngine::Internal::Tree {
          //stop processing
          if (auto processable = tag<Processable>()){
             processable.value()->setProcess(false);
+            processable.value()->setPhysicsProcess(false);
          }
 
          //call our own cleanup

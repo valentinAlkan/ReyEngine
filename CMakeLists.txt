@@ -326,6 +326,10 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyMath3DRaylibTest test/unit/math3dRaylibTest.cpp)
     target_link_libraries(ReyMath3DRaylibTest PRIVATE ReyEngine2D)
     add_test(NAME ReyMath3DRaylibTest COMMAND ReyMath3DRaylibTest)
+    # the fixed physics step, and the _physics_process hook
+    add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
+    target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyFixedStepTest COMMAND ReyFixedStepTest)
 endif()
 
 ##########################################

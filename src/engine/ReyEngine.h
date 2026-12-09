@@ -2533,6 +2533,15 @@ namespace ReyEngine {
       inline float frameDeltaOverride = 0;
    }
    inline float getFrameDelta() {return Internal::frameDeltaOverridden ? Internal::frameDeltaOverride : GetFrameTime();}
+   namespace Internal {
+      inline float physicsStep = 1.0f / 120; //set by the window each frame, from its FixedStep
+      inline float physicsInterpolation = 0;
+   }
+   /// the length of a physics step (see Processable::_physics_process), in seconds
+   inline float getPhysicsStep() {return Internal::physicsStep;}
+   /// how far this frame is between the last physics step and the next, from 0 to 1: draw what physics moves at
+   /// previous + (current - previous) * this, and it moves smoothly whatever the frame rate
+   inline float getPhysicsInterpolation() {return Internal::physicsInterpolation;}
    inline Size<R_FLOAT> measureText(const std::string& text, const ReyEngineFont& font){return MeasureTextEx(font.font, text.c_str(), font.size, font.spacing);}
    inline Size<R_FLOAT> measureText(const std::string& text, const std::shared_ptr<ReyEngineFont>& font){return MeasureTextEx(font->font, text.c_str(), font->size, font->spacing);}
    std::string getCharAt(const std::string& s, const Pos<float>& pos, const std::shared_ptr<ReyEngineFont>& font);

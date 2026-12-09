@@ -12,6 +12,18 @@ Tree::Processable::~Processable(){
    if (_isProcessed){
       setProcess(false);
    }
+   if (_isPhysicsProcessed){
+      setPhysicsProcess(false);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Tree::Processable::setPhysicsProcess(bool value) {
+   if (value == _isPhysicsProcessed) return; //already in the requested state
+   bool unused;
+   if (value) ProcessList<PhysicsProcessor>::add(&_physicsProcessor, unused);
+   else ProcessList<PhysicsProcessor>::remove(&_physicsProcessor, unused);
+   _isPhysicsProcessed = value;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
