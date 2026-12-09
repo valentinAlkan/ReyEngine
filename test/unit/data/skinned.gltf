@@ -1,0 +1,402 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "reyengine gltfwriter"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    4
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Armature",
+   "translation": [
+    1,
+    0,
+    0
+   ],
+   "children": [
+    1
+   ]
+  },
+  {
+   "name": "hip",
+   "translation": [
+    0,
+    1,
+    0
+   ],
+   "children": [
+    2
+   ]
+  },
+  {
+   "name": "arm",
+   "matrix": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0.5,
+    0,
+    1
+   ],
+   "children": [
+    3
+   ]
+  },
+  {
+   "name": "hand",
+   "translation": [
+    0,
+    0.5,
+    0
+   ]
+  },
+  {
+   "name": "Body",
+   "mesh": 0,
+   "skin": 0
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 564,
+   "uri": "data:application/octet-stream;base64,AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAACAvwAAAMAAAAAAAACAPwAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAgL8AAIC/AAAAAAAAgD8AAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAIC/AADAvwAAAAAAAIA/AACAPwAAgD8AAAAAAACAPwAAwD8AAAAAAACAPwAAAEAAAAAAmpmZPwAAAEAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAPwAAAAAAAIA/AACAPwAAgD8BAAAAAgEAAAAAAAAAAgAA/wAAAGRkAADIAAAAM8wAAAAAAQACAAAAAgADAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAA8wQ1P/MENT8AAAAAAAAAPwAAgD8AAAAAAAAAPwAAAAAAAAAAMzMzPwAAAAAAAAAAZmZmPwAAAAAAAAAAAAAAQAAAEEEAABBBAAAQQQAAAAAAAIA/AAAAAAAAEEEAABBBAAAQQQAAEEEAABBBAAAQQQAAAAAAAABAAAAAAAAAEEEAABBBAAAQQQAAAAAAAIA/AAAAAAAAAAAAAAAAAACgQAAAAAAAAAAA"
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 192
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 192,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 240,
+   "byteLength": 48
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 288,
+   "byteLength": 32
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 320,
+   "byteLength": 16
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 336,
+   "byteLength": 16
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 352,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 364,
+   "byteLength": 8
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 372,
+   "byteLength": 32
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 404,
+   "byteLength": 12
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 416,
+   "byteLength": 36
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 452,
+   "byteLength": 8
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 460,
+   "byteLength": 72
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 532,
+   "byteLength": 8
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 540,
+   "byteLength": 24
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 3,
+   "type": "MAT4"
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    1,
+    1,
+    0
+   ],
+   "max": [
+    1.2,
+    2,
+    0
+   ]
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5121,
+   "count": 4,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5121,
+   "count": 4,
+   "type": "VEC4",
+   "normalized": true
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5123,
+   "count": 6,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 2,
+   "type": "SCALAR",
+   "min": [
+    0
+   ],
+   "max": [
+    1
+   ]
+  },
+  {
+   "bufferView": 8,
+   "componentType": 5126,
+   "count": 2,
+   "type": "VEC4"
+  },
+  {
+   "bufferView": 9,
+   "componentType": 5126,
+   "count": 3,
+   "type": "SCALAR",
+   "min": [
+    0
+   ],
+   "max": [
+    1
+   ]
+  },
+  {
+   "bufferView": 10,
+   "componentType": 5126,
+   "count": 3,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 11,
+   "componentType": 5126,
+   "count": 2,
+   "type": "SCALAR",
+   "min": [
+    0
+   ],
+   "max": [
+    2
+   ]
+  },
+  {
+   "bufferView": 12,
+   "componentType": 5126,
+   "count": 6,
+   "type": "VEC3"
+  },
+  {
+   "bufferView": 13,
+   "componentType": 5126,
+   "count": 2,
+   "type": "SCALAR",
+   "min": [
+    0
+   ],
+   "max": [
+    1
+   ]
+  },
+  {
+   "bufferView": 14,
+   "componentType": 5126,
+   "count": 2,
+   "type": "VEC3"
+  }
+ ],
+ "skins": [
+  {
+   "name": "body",
+   "joints": [
+    3,
+    1,
+    2
+   ],
+   "inverseBindMatrices": 0
+  }
+ ],
+ "materials": [
+  {
+   "name": "red",
+   "pbrMetallicRoughness": {
+    "baseColorFactor": [
+     1,
+     0,
+     0,
+     1
+    ],
+    "metallicFactor": 0,
+    "roughnessFactor": 1
+   }
+  }
+ ],
+ "meshes": [
+  {
+   "name": "body",
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 1,
+      "NORMAL": 2,
+      "TEXCOORD_0": 3,
+      "JOINTS_0": 4,
+      "WEIGHTS_0": 5
+     },
+     "mode": 4,
+     "indices": 6,
+     "material": 0
+    }
+   ]
+  }
+ ],
+ "animations": [
+  {
+   "name": "wave",
+   "samplers": [
+    {
+     "input": 7,
+     "output": 8,
+     "interpolation": "LINEAR"
+    },
+    {
+     "input": 9,
+     "output": 10,
+     "interpolation": "STEP"
+    }
+   ],
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 2,
+      "path": "rotation"
+     }
+    },
+    {
+     "sampler": 1,
+     "target": {
+      "node": 3,
+      "path": "translation"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bounce",
+   "samplers": [
+    {
+     "input": 11,
+     "output": 12,
+     "interpolation": "CUBICSPLINE"
+    }
+   ],
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 1,
+      "path": "translation"
+     }
+    }
+   ]
+  },
+  {
+   "name": "slide",
+   "samplers": [
+    {
+     "input": 13,
+     "output": 14,
+     "interpolation": "LINEAR"
+    }
+   ],
+   "channels": [
+    {
+     "sampler": 0,
+     "target": {
+      "node": 4,
+      "path": "translation"
+     }
+    }
+   ]
+  }
+ ]
+}

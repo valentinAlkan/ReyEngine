@@ -194,6 +194,25 @@ rey_dmath_guard(ReyEngineComponentAnimation3D
     src/animation3d/Animator.cpp src/animation3d/Animator.h
 )
 
+# cgltf, the engine's own build of raylib's copy: every cgltf_ name made rey_cgltf_, so it links beside raylib (which
+# has its own) and needs nothing of it
+set(REY_CGLTF_ORIGINAL ${CMAKE_CURRENT_SOURCE_DIR}/src/thirdParty/raylib/src/external/cgltf.h)
+set(REY_CGLTF_GENERATED ${CMAKE_CURRENT_BINARY_DIR}/generated/cgltf)
+file(READ ${REY_CGLTF_ORIGINAL} REY_CGLTF_TEXT)
+string(REPLACE "cgltf_" "rey_cgltf_" REY_CGLTF_TEXT "${REY_CGLTF_TEXT}")
+file(CONFIGURE OUTPUT ${REY_CGLTF_GENERATED}/rey_cgltf.h CONTENT "${REY_CGLTF_TEXT}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${REY_CGLTF_ORIGINAL})
+add_library(ReyEngineCgltf STATIC src/thirdParty/cgltf/rey_cgltf.c src/thirdParty/cgltf/rey_cgltf_float.cpp)
+target_include_directories(ReyEngineCgltf PUBLIC ${REY_CGLTF_GENERATED})
+set_target_properties(ReyEngineCgltf PROPERTIES C_STANDARD 99)
+
+# skinned models from glTF: skeletons, clips and meshes as plain data, without raylib
+add_library(ReyEngineComponentAnimation3DGltf STATIC src/animation3d/GltfImport.cpp)
+target_include_directories(ReyEngineComponentAnimation3DGltf PUBLIC src/animation3d)
+target_link_libraries(ReyEngineComponentAnimation3DGltf PUBLIC ReyEngineComponentAnimation3D PRIVATE ReyEngineCgltf)
+target_compile_options(ReyEngineComponentAnimation3DGltf PRIVATE -ffp-contract=off)
+rey_dmath_guard(ReyEngineComponentAnimation3DGltf src/animation3d/GltfImport.cpp src/animation3d/GltfImport.h)
+
 #add_library(ReyEngineComponentNetwork STATIC
 #    src/components/network/Network.cpp
 #    src/components/network/UDP.cpp
@@ -413,6 +432,9 @@ if(REY_ENABLE_UNIT_TESTS)
     target_link_libraries(ReyAnimation3DTest PRIVATE ReyEngineComponentAnimation3D)
     target_compile_options(ReyAnimation3DTest PRIVATE -ffp-contract=off)
     add_test(NAME ReyAnimation3DTest COMMAND ReyAnimation3DTest)
+    add_executable(ReyGltfImportTest test/unit/gltfImportTest.cpp)
+    target_link_libraries(ReyGltfImportTest PRIVATE ReyEngineComponentAnimation3DGltf)
+    add_test(NAME ReyGltfImportTest COMMAND ReyGltfImportTest ${CMAKE_CURRENT_SOURCE_DIR}/test/unit/data)
     # the fixed physics step, and the _physics_process hook
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
