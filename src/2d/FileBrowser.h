@@ -52,6 +52,12 @@ namespace ReyEngine {
       /// the text across its top ("Open" unless set)
       void setTitle(const std::string& title){_title = title;}
       [[nodiscard]] const std::string& getTitle() const {return _title;}
+      /// whether the title row can be grabbed to drag the dialog about its parent (on by default)
+      void setDraggable(bool draggable){_draggable = draggable; if (!draggable) _dragGrab.reset();}
+      [[nodiscard]] bool getDraggable() const {return _draggable;}
+      /// whether the file list's column edges can be dragged to resize them (on by default)
+      void setColumnsResizable(bool resizable){_directoryTree->setColumnsResizable(resizable);}
+      [[nodiscard]] bool getColumnsResizable() const {return _directoryTree->getColumnsResizable();}
    protected:
       class AddrBar;
       class NavButton;
@@ -103,6 +109,10 @@ namespace ReyEngine {
       void _on_file_name_entered();
       void _accept(TreeItem*); //Open
       Rect<float> _titleRect;
+      bool _draggable = true;
+      std::optional<Pos<float>> _dragGrab; //where in the dialog the title was grabbed, while it's dragged
+      float _columnWidthsRow = 0;         //the row height the column widths were set for: they're the user's after
+      Handled _processInput(const InputEvent&) override;
       Rect<float> _footerRect;
 
       History<FileSystem::Directory> _history;

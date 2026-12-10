@@ -167,10 +167,13 @@ void FileBrowser::_on_rect_changed(){
    const float placesWidth = std::round(std::clamp(size.x * 0.22f, row * 6, row * 9));
    _systemBrowserTree->setRect({pad, y, placesWidth, bodyBottom - y});
    _directoryTree->setRect({pad + placesWidth + pad, y, size.x - pad - (pad + placesWidth + pad), bodyBottom - y});
-   //Name takes what the others leave
-   _directoryTree->setColumnWidth(MODIFIED, std::round(row * 5.4f));
-   _directoryTree->setColumnWidth(TYPE, std::round(row * 4.2f));
-   _directoryTree->setColumnWidth(SIZE, std::round(row * 3.4f));
+   //Name takes what the others leave. Set once for the font's size, so widths the user drags stay put.
+   if (row != _columnWidthsRow) {
+      _columnWidthsRow = row;
+      _directoryTree->setColumnWidth(MODIFIED, std::round(row * 5.4f));
+      _directoryTree->setColumnWidth(TYPE, std::round(row * 4.2f));
+      _directoryTree->setColumnWidth(SIZE, std::round(row * 3.4f));
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -281,6 +284,41 @@ void FileBrowser::_init() {
    setMinSize(640, 420);
    setVisible(false);
    _on_rect_changed();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+Handled FileBrowser::_processInput(const InputEvent& event) {
+   if (!getVisible()) return nullptr;
+   auto mouse = event.isMouse();
+   //while the title is held the dialog follows the mouse, ahead of anything under it, until the button comes up
+   if (_dragGrab && mouse) {
+      if (event.isEvent<InputEventMouseButton>() && !event.toEvent<InputEventMouseButton>().isDown) {
+         _dragGrab.reset();
+         return this;
+      }
+      //the mouse is where the grab point should be: move by the difference, in whole pixels
+      auto delta = mouse.value()->getLocalPos() - _dragGrab.value();
+      Pos<float> pos = getPos() + Pos<float>(std::round(delta.x), std::round(delta.y));
+      //keep the title in reach: inside the parent, if there is one
+      if (auto parent = getParentWidget()) {
+         auto room = parent.value()->getSize();
+         pos.x = std::clamp(pos.x, std::min(0.0f, room.x - getWidth()), std::max(0.0f, room.x - getWidth()));
+         pos.y = std::clamp(pos.y, 0.0f, std::max(0.0f, room.y - _titleRect.height));
+      }
+      setPosition(pos);
+      return this;
+   }
+   if (auto handled = Widget::_processInput(event)) return handled;
+   //a press on the title (its row, wherever no child took it) grabs the dialog
+   if (_draggable && mouse && mouse.value()->isInside() && event.isEvent<InputEventMouseButton>()) {
+      const auto& button = event.toEvent<InputEventMouseButton>();
+      auto local = mouse.value()->getLocalPos();
+      if (button.button == InputInterface::MouseButton::LEFT && button.isDown && local.y < _titleRect.y + _titleRect.height) {
+         _dragGrab = local;
+         return this;
+      }
+   }
+   return nullptr;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

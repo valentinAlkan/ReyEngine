@@ -203,6 +203,9 @@ namespace ReyEngine{
       void setColumns(std::vector<Column> columns);
       [[nodiscard]] const std::vector<Column>& getColumns() const {return _columns;}
       void setColumnWidth(size_t column, float width);
+      /// whether the header's column edges can be dragged at all (each column also has its own Column::resizable)
+      void setColumnsResizable(bool resizable){_columnsResizable = resizable; if (!resizable) _resizing.reset();}
+      [[nodiscard]] bool getColumnsResizable() const {return _columnsResizable;}
       /// where each column is across the rows: its left edge and width
       [[nodiscard]] std::vector<std::pair<float, float>> getColumnSpans() const;
       /// the column under a point across the rows, if any
@@ -303,7 +306,7 @@ namespace ReyEngine{
       void arrangeChildren() override;
       Handled _unhandled_input(const InputEvent&) override;
       void _on_mouse_enter() override {}
-      void _on_mouse_exit() override {_hoveredItem.reset(); _headerHovered.reset();}
+      void _on_mouse_exit() override {_hoveredItem.reset(); _headerHovered.reset(); if (!_resizing) _showResizeCursor(false);}
       std::optional<TreeItemImplDetails*> getItemDetailsAt(const Pos<float>& localPos); //returned pointer is transient: invalidated by the next window rebuild
    private:
       void forget(TreeItem* item); //an item (and everything under it) leaving the tree: stop holding it as hovered, selected or last clicked
@@ -366,6 +369,9 @@ namespace ReyEngine{
          bool inverse;
       };
       std::optional<Resize> _resizing;
+      bool _columnsResizable = true;
+      bool _resizeCursorShown = false; //we set the left-right cursor, over a column edge, and owe the default back
+      void _showResizeCursor(bool);
       static constexpr float EDGE_GRAB = 4; //pixels either side of a column's edge that grab it
 
       // vertical scrolling. _scroll owns the offset/limits and keeps _vScrollBar in sync;

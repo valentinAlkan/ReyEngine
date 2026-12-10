@@ -499,8 +499,15 @@ std::vector<TreeItem*> Tree::shownChildren(TreeItem* item, const std::function<b
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void Tree::_showResizeCursor(bool show) {
+   if (show == _resizeCursorShown) return;
+   _resizeCursorShown = show;
+   InputInterface::setCursor(show ? InputInterface::MouseCursor::RESIZE_EW : InputInterface::MouseCursor::DEFAULT);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 std::optional<size_t> Tree::edgeAt(const Pos<float>& localPos) const {
-   if (localPos.y < 0 || localPos.y >= headerHeight()) return std::nullopt;
+   if (!_columnsResizable || localPos.y < 0 || localPos.y >= headerHeight()) return std::nullopt;
    auto spans = getColumnSpans();
    for (size_t column = 0; column < spans.size(); column++) {
       float edge = spans[column].first + spans[column].second;
@@ -584,6 +591,8 @@ Handled Tree::_unhandled_input(const InputEvent& event) {
        case InputEventMouseButton::ID:
           auto mouseEvent = event.isMouse().value();
           auto localPos = mouseEvent->getLocalPos();
+          //the left-right cursor over an edge that can be dragged, and while one is
+          _showResizeCursor(_resizing || (mouseEvent->isInside() && edgeAt(localPos)));
           //a column edge being dragged follows the mouse wherever it goes, until the button comes up
           if (_resizing) {
              auto& resize = _resizing.value();
@@ -592,6 +601,7 @@ Handled Tree::_unhandled_input(const InputEvent& event) {
              if (event.isEvent<InputEventMouseButton>() && !event.toEvent<InputEventMouseButton>().isDown) {
                 publish(EventColumnResized(this, resize.column, _columns[resize.column].width));
                 _resizing.reset();
+                _showResizeCursor(mouseEvent->isInside() && edgeAt(localPos));
              }
              return this;
           }
