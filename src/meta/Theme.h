@@ -77,6 +77,7 @@ namespace ReyEngine {
          float scrollbarWidth = 20;
          float minThumbSize = 20; //the shortest a scroll bar's thumb gets
          float frameWidth = 0;    //the edge a scroll area keeps its content and scroll bars inside
+         float containerRadius = 6; //corners of things that hold other things: scroll areas, menus, trees, panels
       };
 
       template <typename T>
@@ -166,6 +167,13 @@ namespace ReyEngine {
       /// This theme draws none: widgets draw their own from the palette and metrics. The native themes draw them
       /// with the platform's own theme engine.
       virtual bool drawPart(Style::Part, const Style::PartState&, const Rect<float>&) const {return false;}
+      /// Whether drawPart draws this part. For widgets that lay themselves out differently when it does
+      /// (a tree makes room for expander marks); others can just call drawPart.
+      [[nodiscard]] virtual bool hasPart(Style::Part) const {return false;}
+      /// The color of text drawn on a part this theme drew
+      [[nodiscard]] virtual ColorRGBA partTextColor(Style::Part, const Style::PartState& state) const {
+         return state.disabled ? palette.textDisabled : palette.text;
+      }
 
       /// raylib's roundness (a fraction of the shorter side) that gives the rect corners of the given radius
       [[nodiscard]] static float roundness(const Rect<float>& r, float radius){

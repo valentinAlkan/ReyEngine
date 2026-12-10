@@ -8,6 +8,9 @@
 #include "ColorPicker.h"
 #include "Tree.h"
 #include "ComboBox.h"
+#include "TabContainer.h"
+#include "Group.h"
+#include "RichTextEditor.h"
 #include "NativeTheme.h"
 #include "TestHarness.h"
 
@@ -193,6 +196,8 @@ int main(int argc, char** argv) {
    auto menuBar = make_child<MenuBar>(vlayoutm1, "menubar");
    auto fileMenu = menuBar->createDropDown("File");
    fileMenu->push_back("this", "is", "some", "items");
+   auto editMenu = menuBar->createDropDown("Edit");
+   editMenu->push_back("Undo", "Redo", "Cut", "Copy", "Paste");
 
    auto scrollArea = vlayoutl->make_child<ScrollArea>("scrollArea");
    auto themeExplorer = scrollArea->make_child<ThemeExplorer>("themeExplorer");
@@ -253,12 +258,49 @@ int main(int argc, char** argv) {
 
    auto nowSteady = [](){return std::chrono::steady_clock::now();};
 
+   //tabs: a tree in columns on one, a group and a text editor on the other
+   auto tabs = make_child<TabContainer>(vlayoutm2, "tabs");
+   auto filesTree = make_child<Tree>(tabs, "Files");
+   filesTree->setColumns({{.title = "Name", .stretch = true}, {.title = "Size", .width = 80, .align = Tree::Column::Align::RIGHT}, {.title = "Type", .width = 100}});
+   {
+      auto filesRoot = filesTree->setRoot(Tree::createItem("files"));
+      filesTree->setHideRoot(true);
+      auto addFile = [](TreeItem* parent, const std::string& name, const std::string& size, const std::string& type){
+         auto item = parent->push_back(Tree::createItem(name));
+         item->setCell(1, size);
+         item->setCell(2, type);
+         return item;
+      };
+      auto src = addFile(filesRoot, "src", "", "Folder");
+      src->setExpanded(true);
+      addFile(src, "main.cpp", "4 KB", "C++ source");
+      addFile(src, "theme.h", "2 KB", "C++ header");
+      auto docs = addFile(filesRoot, "docs", "", "Folder");
+      addFile(docs, "readme.md", "1 KB", "Markdown");
+      addFile(filesRoot, "notes.txt", "12 KB", "Text");
+      filesTree->setSort(0, Tree::SortOrder::ASCENDING);
+   }
+   auto optionsLayout = make_child<Layout>(tabs, "Options", Layout::LayoutDir::VERTICAL);
+   auto optionsGroup = make_child<Group>(optionsLayout, "optionsGroup", "Options");
+   optionsGroup->setMaxHeight(110);
+   make_child<CheckBox>(optionsGroup, "wrapCheck", "Wrap lines")->setChecked(true);
+   make_child<CheckBox>(optionsGroup, "spellCheck", "Check spelling");
+   auto editor = make_child<RichTextEditor>(optionsLayout, "editor", std::make_shared<TrString>());
+   editor->setText("A text editor.\nIt draws its field from the theme too.");
+
    //tree test
    auto populate = vlayoutr->make_child<PushButton>("populate");
    populate->setMaxHeight(30);
    constexpr size_t ITEM_COUNT = 100000;
    auto treeTest = vlayoutr->make_child<Tree>("tree");
    auto treeRoot = treeTest->setRoot(Tree::createItem("root"));
+   //some branches, one open
+   for (int i = 0; i < 3; i++) {
+      auto branch = treeRoot->push_back(Tree::createItem("branch" + to_string(i)));
+      for (int j = 0; j < 3; j++) branch->push_back(Tree::createItem("leaf" + to_string(i) + "." + to_string(j)));
+      branch->setExpanded(i == 0);
+   }
+   treeRoot->setExpanded(true);
 
    auto work = [&](const auto& e) {
       for (int i=0; i<ITEM_COUNT; i++) {

@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <uxtheme.h>
 #include <vsstyle.h>
+#include <vssym32.h>
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -24,13 +25,21 @@ namespace {
       return theme;
    }
 
-   struct Native {
-      const wchar_t* className = nullptr;
+   struct Layer {
       int part = 0;
       int state = 0;
    };
+   /// what UxTheme calls the part: a class, and the parts painted one over the other to make it
+   struct Native {
+      const wchar_t* className = nullptr;
+      Layer layers[2] = {};
+      int count = 0;
+      Native() = default;
+      Native(const wchar_t* className, int part, int state): className(className), count(1) {layers[0] = {part, state};}
+      Native(const wchar_t* className, Layer a, Layer b): className(className), count(2) {layers[0] = a; layers[1] = b;}
+   };
 
-   /// what UxTheme calls the part, in the state given
+   /// what UxTheme calls the part, in the state given. No class for parts UxTheme doesn't draw.
    Native lookup(Part part, const Style::PartState& s) {
       //the usual four states, which most parts number 1-4 in this order
       auto four = [&](){return s.disabled ? 4 : s.pressed ? 3 : s.hot ? 2 : 1;};
@@ -66,9 +75,39 @@ namespace {
             if (state == SCRBS_NORMAL && s.ownerHot) state = SCRBS_HOVER;
             return {L"SCROLLBAR", parts[(int)part - (int)Part::ScrollTrackV], state};
          }
+         case Part::MenuBar:
+            return {L"MENU", MENU_BARBACKGROUND, MB_ACTIVE};
+         case Part::MenuBarItem:
+            return {L"MENU", MENU_BARITEM, s.disabled ? MBI_DISABLED : s.pressed ? MBI_PUSHED : s.hot ? MBI_HOT : MBI_NORMAL};
+         case Part::MenuPopup:
+            return {L"MENU", Layer{MENU_POPUPBACKGROUND, 0}, Layer{MENU_POPUPBORDERS, 0}};
+         case Part::MenuPopupItem:
+            return {L"MENU", MENU_POPUPITEM, s.disabled ? (s.hot ? MPI_DISABLEDHOT : MPI_DISABLED) : s.hot ? MPI_HOT : MPI_NORMAL};
+         case Part::ListItem: {
+            int state = s.disabled ? TREIS_DISABLED : s.selected ? (s.hot ? TREIS_HOTSELECTED : s.focused ? TREIS_SELECTED : TREIS_SELECTEDNOTFOCUS) : s.hot ? TREIS_HOT : TREIS_NORMAL;
+            return {L"Explorer::TreeView", TVP_TREEITEM, state};
+         }
+         case Part::TreeExpander:
+            if (s.hot) return {L"Explorer::TreeView", TVP_HOTGLYPH, s.checked ? HGLPS_OPENED : HGLPS_CLOSED};
+            return {L"Explorer::TreeView", TVP_GLYPH, s.checked ? GLPS_OPENED : GLPS_CLOSED};
+         case Part::HeaderItem:
+            return {L"HEADER", HP_HEADERITEM, s.pressed ? HIS_PRESSED : s.hot ? HIS_HOT : HIS_NORMAL};
+         case Part::HeaderSortArrow:
+            return {L"HEADER", HP_HEADERSORTARROW, s.checked ? HSAS_SORTEDUP : HSAS_SORTEDDOWN};
+         case Part::TabItem:
+            return {L"TAB", TABP_TABITEM, s.disabled ? TIS_DISABLED : s.selected ? TIS_SELECTED : s.hot ? TIS_HOT : TIS_NORMAL};
+         case Part::TabPane:
+            return {L"TAB", TABP_PANE, 0};
+         case Part::GroupBox:
+            return {L"BUTTON", BP_GROUPBOX, s.disabled ? GBS_DISABLED : GBS_NORMAL};
          default:
             return {};
       }
+   }
+
+   /// parts drawn at their own size rather than the rect they're given
+   bool hasNaturalSize(Part part) {
+      return part == Part::CheckBox || part == Part::TreeExpander || part == Part::HeaderSortArrow;
    }
 
    /// a 32 bit top-down bitmap to paint into
@@ -119,8 +158,11 @@ Pixels NativeWin32::paintPart(Part part, const Style::PartState& state, int widt
    std::fill(black.bits, black.bits + count, 0xFF000000u);
    std::fill(white.bits, white.bits + count, 0xFFFFFFFFu);
    RECT rect = {0, 0, width, height};
-   if (FAILED(DrawThemeBackground(theme, black.dc, native.part, native.state, &rect, nullptr))) return out;
-   if (FAILED(DrawThemeBackground(theme, white.dc, native.part, native.state, &rect, nullptr))) return out;
+   for (int i = 0; i < native.count; i++) {
+      auto& layer = native.layers[i];
+      if (FAILED(DrawThemeBackground(theme, black.dc, layer.part, layer.state, &rect, nullptr))) return out;
+      if (FAILED(DrawThemeBackground(theme, white.dc, layer.part, layer.state, &rect, nullptr))) return out;
+   }
    GdiFlush();
 
    out.width = width;
@@ -141,16 +183,35 @@ Pixels NativeWin32::paintPart(Part part, const Style::PartState& state, int widt
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool NativeWin32::naturalSize(Part part, int& width, int& height) {
-   if (part != Part::CheckBox) return false;
-   auto native = lookup(part, {});
-   auto theme = themeFor(native.className);
+bool NativeWin32::naturalSize(Part part, const Style::PartState& state, int& width, int& height) {
+   if (!hasNaturalSize(part)) return false;
+   auto native = lookup(part, state);
+   auto theme = native.className ? themeFor(native.className) : nullptr;
    if (!theme) return false;
    SIZE size = {};
-   if (FAILED(GetThemePartSize(theme, nullptr, native.part, native.state, nullptr, TS_DRAW, &size))) return false;
+   if (FAILED(GetThemePartSize(theme, nullptr, native.layers[0].part, native.layers[0].state, nullptr, TS_DRAW, &size))) return false;
    width = size.cx;
    height = size.cy;
    return width > 0 && height > 0;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool NativeWin32::hasPart(Part part) {
+   auto native = lookup(part, {});
+   auto theme = native.className ? themeFor(native.className) : nullptr;
+   return theme && IsThemePartDefined(theme, native.layers[0].part, 0);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool NativeWin32::textColor(Part part, const Style::PartState& state, RGB& out) {
+   auto native = lookup(part, state);
+   auto theme = native.className ? themeFor(native.className) : nullptr;
+   if (!theme) return false;
+   COLORREF color = 0;
+   auto& layer = native.layers[native.count - 1];
+   if (FAILED(GetThemeColor(theme, layer.part, layer.state, TMT_TEXTCOLOR, &color))) return false;
+   out = rgb(color);
+   return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -166,6 +227,7 @@ SystemColors NativeWin32::systemColors() {
       rgb(GetSysColor(COLOR_3DDKSHADOW)),
       rgb(GetSysColor(COLOR_INFOBK)),
       rgb(GetSysColor(COLOR_INFOTEXT)),
+      rgb(GetSysColor(COLOR_WINDOWFRAME)),
    };
 }
 
@@ -175,7 +237,17 @@ SystemFont NativeWin32::systemFont() {
    NONCLIENTMETRICSW metrics = {};
    metrics.cbSize = sizeof(metrics);
    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) return out;
+   //lfHeight is the em height; raylib sizes a font by its cell (ascent + descent), which Windows' metrics give
    out.pixelHeight = std::abs(metrics.lfMessageFont.lfHeight);
+   if (auto font = CreateFontIndirectW(&metrics.lfMessageFont)) {
+      auto dc = CreateCompatibleDC(nullptr);
+      auto previous = SelectObject(dc, font);
+      TEXTMETRICW text = {};
+      if (GetTextMetricsW(dc, &text)) out.pixelHeight = text.tmHeight;
+      SelectObject(dc, previous);
+      DeleteDC(dc);
+      DeleteObject(font);
+   }
    //the face's file: the fonts folder keeps Segoe UI (the message font since Vista) as segoeui.ttf
    wchar_t windowsDir[MAX_PATH] = {};
    if (!GetWindowsDirectoryW(windowsDir, MAX_PATH)) return out;

@@ -322,7 +322,14 @@ namespace ReyEngine{
       [[nodiscard]] std::optional<size_t> edgeAt(const Pos<float>& localPos) const;
       /// the mouse is over the header: what it's doing there
       Handled headerInput(const InputEvent& event, const Pos<float>& localPos);
-      [[nodiscard]] float viewportWidth() const {return getWidth() - (_scroll.needsVBar() ? SCROLLBAR_WIDTH : 0.0f);} //width minus the gutter when the bar shows
+      [[nodiscard]] float scrollbarWidth() const {return theme ? theme->metrics.scrollbarWidth : 14.0f;}
+      [[nodiscard]] float frameInset() const {return theme ? theme->metrics.frameWidth : 0.0f;}
+      [[nodiscard]] float viewportWidth() const {return getWidth() - (_scroll.needsVBar() ? scrollbarWidth() + frameInset() : 0.0f);} //width minus the gutter when the bar shows
+      /// the indent per generation: the one set, or else room for the theme's expander marks when it draws them
+      [[nodiscard]] float indentWidth() const {
+         if (_indentWidth > 0) return _indentWidth;
+         return theme && theme->hasPart(Style::Part::TreeExpander) ? rowHeight() : 0;
+      }
       void updateScrollLayout(); //refresh scroll limits + bar rect from current content/viewport
       void ensureRowVisible(size_t visibleRowIndex);
       bool _allowSelect = false;
@@ -365,7 +372,6 @@ namespace ReyEngine{
       // the tree offsets its own row drawing and translates input by _scroll.offsetY().
       ScrollView _scroll;
       std::shared_ptr<Slider> _vScrollBar;
-      static constexpr float SCROLLBAR_WIDTH = 14.0f;
 
       friend class TreeItem;
       friend class TreeItemContainer;

@@ -15,6 +15,27 @@ namespace ReyEngine {
       }
       void render2D(RenderContext&) const override {
          const auto& palette = theme->palette;
+         if (theme->hasPart(Style::Part::GroupBox)) {
+            //the theme's whole frame, top edge level with the title's middle, clipped away around the title
+            Style::PartState state;
+            state.disabled = !getIsEnabled();
+            auto titleSize = measureText(_groupName, theme->font);
+            Rect<float> title = {_textPos.x - 2, 0, titleSize.x + 4, titleSize.y};
+            Rect<float> frame = {_frameRect.x, _frameRect.y, _frameRect.width, _frameRect.height};
+            const auto transform = getGlobalTransform();
+            const Rect<float> around[] = {
+               {0, 0, title.x, getHeight()},                                      //left of the title
+               {title.x + title.width, 0, getWidth() - title.x - title.width, getHeight()}, //right of it
+               {title.x, title.height, title.width, getHeight() - title.height},  //below it
+            };
+            for (const auto& clip : around) {
+               if (clip.width <= 0 || clip.height <= 0) continue;
+               ScopeScissor scissor(transform, clip);
+               theme->drawPart(Style::Part::GroupBox, state, frame);
+            }
+            drawText(_groupName, _textPos, theme->font, theme->partTextColor(Style::Part::GroupBox, state), theme->font->size, theme->font->spacing);
+            return;
+         }
          drawLine(_frameRect.left(), 1.0, palette.border);
          drawLine(_frameRect.right(), 1.0, palette.border);
          drawLine(_frameRect.bottom(), 1.0, palette.border);

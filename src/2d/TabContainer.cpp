@@ -11,6 +11,28 @@ void TabContainer::render2D(RenderContext&) const {
 
    //the tab strip, then the content's box under it
    drawRectangle(getSizeRect(), palette.surface);
+   if (theme->drawPart(Style::Part::TabPane, {}, _childBoundingRect)) {
+      if (!currentTab) return;
+      //the current tab last: it stands a little taller and wider than the others, over the pane's edge
+      const TabData* current = nullptr;
+      auto drawTab = [&](const TabData& tab, bool selected){
+         auto rect = tab.tabRect;
+         Style::PartState state;
+         state.selected = selected;
+         state.hot = isHovered() && rect.contains(getLocalMousePos());
+         if (selected) rect = {rect.x - 2, rect.y, rect.width + 4, rect.height + 1};
+         else rect = {rect.x, rect.y + 2, rect.width, rect.height - 2};
+         theme->drawPart(Style::Part::TabItem, state, rect);
+         Pos<R_FLOAT> textPos = {tab.tabRect.x + metrics.padX, rect.y + (rect.height - font->size) / 2};
+         drawText(tab.widget->getName(), textPos, font, theme->partTextColor(Style::Part::TabItem, state), font->size, font->spacing);
+      };
+      for (auto& tab : _tabs){
+         if (currentTab.value() == tab.widget) current = &tab;
+         else drawTab(tab, false);
+      }
+      if (current) drawTab(*current, true);
+      return;
+   }
    theme->drawBox(_childBoundingRect, palette.field, palette.border);
 
    //render the tabs

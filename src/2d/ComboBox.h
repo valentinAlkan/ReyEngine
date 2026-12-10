@@ -159,7 +159,17 @@ namespace ReyEngine {
          }
 
          //draw if the menu is open
-         if (_isOpen){
+         if (_isOpen && theme->drawPart(Style::Part::PopupList, {}, _selectionMenuRect)){
+            for (unsigned int i=0; i < fields.size(); i++){
+               auto& field = fields.at(i);
+               auto& rect = _selectionMenuItemRects.at(i);
+               Style::PartState state;
+               state.hot = field->highlighted;
+               //inside the list's one pixel edge
+               theme->drawPart(Style::Part::PopupListItem, state, {rect.x + 1, rect.y, rect.width - 2, rect.height});
+               drawText(field->text, {rect.x + metrics.padX, rect.y + (rect.height - font->size) / 2}, font, theme->partTextColor(Style::Part::PopupListItem, state), font->size, font->spacing);
+            }
+         } else if (_isOpen){
             theme->drawBox(_selectionMenuRect, palette.field, palette.border);
             for (unsigned int i=0; i < fields.size(); i++){
                auto& field = fields.at(i);

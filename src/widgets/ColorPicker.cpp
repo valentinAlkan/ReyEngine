@@ -264,7 +264,7 @@ void ColorPicker::render2D(RenderContext&) const {
       drawRectangleRounded(r.copy().embiggen(1), 1.0, 4, SHADOW);
       drawRectangleRounded(r, 1.0, 4, Colors::white);
    };
-   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, theme->metrics.containerRadius);
    //saturation/value field: white->hue horizontally, then fade to black vertically
    drawRectangleGradientH(_svField, Colors::white, fromHSV(_hue, 1, 1));
    drawRectangleGradientV(_svField, ColorRGBA(0, 0, 0, 0), ColorRGBA(0, 0, 0, 255));

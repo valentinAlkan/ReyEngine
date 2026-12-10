@@ -14,6 +14,19 @@ namespace ReyEngine::Style {
       ScrollArrowUp, ScrollArrowDown, ScrollArrowLeft, ScrollArrowRight,
       ScrollTrackV, ScrollTrackH,   //the whole track; the thumb is drawn over it
       ScrollThumbV, ScrollThumbH,
+      MenuBar,          //a menu bar's background
+      MenuBarItem,      //one entry on it: hot when pointed at, pressed while its menu is open
+      MenuPopup,        //a drop down menu's background and edge
+      MenuPopupItem,    //one entry in it (only drawn when hot)
+      PopupList,        //a ComboBox's open list: background and edge
+      PopupListItem,    //one row in it (only drawn when hot)
+      ListItem,         //a row in a tree or list (only drawn when hot or selected)
+      TreeExpander,     //the open/closed mark of a tree item that has children: checked = open. Drawn at its natural size
+      HeaderItem,       //a column header
+      HeaderSortArrow,  //a sorted column's arrow: checked = ascending. Drawn at its natural size
+      TabItem,          //a tab: selected = the current one
+      TabPane,          //the box the current tab's content sits in
+      GroupBox,         //a group's frame, whole: the widget clips out its title
       COUNT
    };
 
@@ -25,8 +38,10 @@ namespace ReyEngine::Style {
       bool focused = false;
       bool checked = false;
       bool ownerHot = false;  //the pointer is over the widget the part belongs to (scroll bars light their arrows)
+      bool selected = false;
       [[nodiscard]] unsigned bits() const {
-         return (disabled ? 1u : 0) | (hot ? 2u : 0) | (pressed ? 4u : 0) | (focused ? 8u : 0) | (checked ? 16u : 0) | (ownerHot ? 32u : 0);
+         return (disabled ? 1u : 0) | (hot ? 2u : 0) | (pressed ? 4u : 0) | (focused ? 8u : 0) | (checked ? 16u : 0)
+              | (ownerHot ? 32u : 0) | (selected ? 64u : 0);
       }
    };
 }

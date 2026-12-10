@@ -41,7 +41,7 @@ void RichTextEditor::_process(float) {
 /////////////////////////////////////////////////////////////////////////////////////////
 float RichTextEditor::viewportWidth() const {
    //reserve the gutter only while the bar is actually shown (inset bar)
-   return getWidth() - (_scroll.needsVBar() ? SCROLLBAR_WIDTH : 0.0f);
+   return getWidth() - (_scroll.needsVBar() ? scrollbarWidth() : 0.0f);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -51,7 +51,7 @@ float RichTextEditor::contentHeight() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void RichTextEditor::updateScrollLayout() {
-   if (_vScrollBar) _vScrollBar->setRect({getWidth() - SCROLLBAR_WIDTH, 0, SCROLLBAR_WIDTH, getHeight()});
+   if (_vScrollBar) _vScrollBar->setRect({getWidth() - scrollbarWidth(), 0, scrollbarWidth(), getHeight()});
    _scroll.layout(contentHeight(), getHeight()); //clamps offset + syncs bar range/page/visibility
 }
 
@@ -290,7 +290,12 @@ void RichTextEditor::drawSelection(const std::vector<VisualLine>& lines, float l
 void RichTextEditor::render2D(RenderContext&) const {
    const bool disabled = !getIsEnabled();
    const auto& palette = theme->palette;
-   theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
+   Style::PartState fieldState;
+   fieldState.disabled = disabled;
+   fieldState.hot = isHovered();
+   fieldState.focused = _edit.isEditing();
+   bool themeDrewField = theme->drawPart(Style::Part::TextField, fieldState, getSizeRect()); //edge and focus included
+   if (!themeDrewField) theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
 
    const auto& text = getText().str();
    const auto& font = theme->font;
@@ -330,7 +335,7 @@ void RichTextEditor::render2D(RenderContext&) const {
       }
    }
 
-   if (disabled) return;
+   if (disabled || themeDrewField) return;
    if (_edit.isEditing()) theme->drawFocusRing(getSizeRect());
    else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
 }

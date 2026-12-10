@@ -41,7 +41,7 @@ std::vector<FileSystem::Directory> FileBrowser::getSystemDirs() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::render2D(RenderContext&) const {
-   theme->drawBox(getSizeRect(), theme->palette.surface, theme->palette.border, 6);
+   theme->drawBox(getSizeRect(), theme->palette.surface, theme->palette.border, theme->metrics.containerRadius);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

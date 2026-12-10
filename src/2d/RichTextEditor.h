@@ -90,7 +90,7 @@ namespace ReyEngine {
       ScrollView _scroll;
       std::shared_ptr<Slider> _vScrollBar;
       std::shared_ptr<DropDownMenu> _contextMenu; //right-click menu (copy/paste/select all)
-      static constexpr float SCROLLBAR_WIDTH = 14.0f;
+      [[nodiscard]] float scrollbarWidth() const {return theme ? theme->metrics.scrollbarWidth : 14.0f;}
       uint64_t _textVersion = 1;    //bumped on every content change; keys the layout cache
 
       // layout cache (mutable: filled lazily from const render/query paths). Rebuilt only

@@ -134,7 +134,9 @@ void Tree::arrangeChildren() {
 void Tree::updateScrollLayout() {
    if (_vScrollBar) {
       //the bar is layout-locked (isLocked), so place it via layoutApplyRect, not setRect
-      Rect<float> barRect = {getWidth() - SCROLLBAR_WIDTH, headerHeight(), SCROLLBAR_WIDTH, rowsHeight()};
+      //inside the theme's frame, if it has one
+      const float inset = frameInset();
+      Rect<float> barRect = {getWidth() - inset - scrollbarWidth(), headerHeight() + inset, scrollbarWidth(), std::max(0.0f, rowsHeight() - inset * 2)};
       layoutApplyRect(_vScrollBar.get(), barRect);
    }
    _scroll.layout(contentHeight(), rowsHeight()); //clamps offset + syncs bar range/page/visibility
@@ -261,7 +263,12 @@ void Tree::render2D(RenderContext& context) const{
    const float offsetY = _scroll.offsetY();
    const float header = headerHeight();
    auto mouse = getLocalMousePos();
-   theme->drawBox(getSizeRect(), theme->palette.field, theme->palette.border, 6);
+   if (!theme->drawPart(Style::Part::Frame, {.hot = isHovered()}, getSizeRect())) {
+      theme->drawBox(getSizeRect(), theme->palette.field, theme->palette.border, theme->metrics.containerRadius);
+   }
+   //everything inside the theme's frame, if it has one
+   const float inset = frameInset();
+   ScopeScissor insideFrame(getGlobalTransform(), getSizeRect().embiggen(-inset));
    {
       //clip rows to the area under the header, left of the scrollbar gutter (inset when the bar shows)
       ScopeScissor scissor(getGlobalTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
@@ -279,7 +286,7 @@ void Tree::render2D(RenderContext& context) const{
          state.expandable = item->expandable && !item->_children.empty();
          state.expanded = item->expanded;
          state.depth = (int)item->_generation - (_hideRoot ? 1 : 0);
-         state.arrow = {state.depth * _indentWidth, pos.y, _indentWidth, rh};
+         state.arrow = {state.depth * indentWidth(), pos.y, indentWidth(), rh};
          renderItem(context, *item, row, state);
       }
    }
@@ -300,7 +307,15 @@ void Tree::render2D(RenderContext& context) const{
 void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<float>& row, const ItemState& state) const {
    auto& font = theme->font;
    const auto& palette = theme->palette;
-   if (_allowHighlight) {
+   Style::PartState rowState;
+   rowState.hot = state.hovered;
+   rowState.selected = state.selected;
+   rowState.focused = isFocused();
+   rowState.disabled = !state.enabled;
+   bool themeDrawsRows = theme->hasPart(Style::Part::ListItem);
+   if (_allowHighlight && themeDrawsRows) {
+      if (state.hovered || state.selected) theme->drawPart(Style::Part::ListItem, rowState, {row.x + 2, row.y, row.width - 4, row.height});
+   } else if (_allowHighlight) {
       //highlight the selected row, or else the hovered one
       std::optional<ColorRGBA> highlightColor;
       if (state.selected) highlightColor = palette.selection;
@@ -309,6 +324,13 @@ void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<f
          Rect<float> pill = {row.x + 3, row.y + 1, row.width - 6, row.height - 2};
          drawRectangleRounded(pill, Theme::roundness(pill, theme->metrics.radius), theme->metrics.segments, highlightColor.value());
       }
+   }
+   //the theme's expander mark, in the arrow's place
+   if (state.expandable && indentWidth() > 0) {
+      Style::PartState expander;
+      expander.checked = state.expanded;
+      expander.hot = state.hovered && state.arrow.contains(getLocalMousePos());
+      theme->drawPart(Style::Part::TreeExpander, expander, state.arrow);
    }
    if (!_columns.empty()) {
       auto spans = getColumnSpans();
@@ -319,9 +341,16 @@ void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<f
       }
       return;
    }
+   auto textColor = themeDrawsRows ? theme->partTextColor(Style::Part::ListItem, rowState) : state.enabled ? palette.text : palette.textDisabled;
+   if (indentWidth() > 0) {
+      //indented, with the arrow (if any) in the indent: no text marks
+      Pos<float> textPos = {row.x + (state.depth + 1) * indentWidth(), row.y + (row.height - font->size) / 2};
+      drawText(item.getText(), textPos, font, textColor, font->size, font->spacing);
+      return;
+   }
    auto text = TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + item.getText();
    Pos<float> textPos = {row.x + theme->metrics.padX, row.y + (row.height - font->size) / 2};
-   drawText(text, textPos, font, state.enabled ? palette.text : palette.textDisabled, font->size, font->spacing);
+   drawText(text, textPos, font, textColor, font->size, font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -331,7 +360,7 @@ void Tree::renderCell(RenderContext&, const TreeItem& item, size_t column, const
    std::string text = item.getCellText(column);
    float left = cell.x + PADDING;
    if (column == 0) {
-      if (_indentWidth > 0) left = cell.x + (state.depth + 1) * _indentWidth;
+      if (indentWidth() > 0) left = cell.x + (state.depth + 1) * indentWidth();
       else text = TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + text;
    }
    float width = cell.x + cell.width - PADDING - left;
@@ -352,6 +381,19 @@ void Tree::renderHeader(RenderContext&, size_t column, const Rect<float>& rect, 
    constexpr float ARROW = 4; //half the sort triangle's width
    auto& font = theme->font;
    const auto& palette = theme->palette;
+   Style::PartState headerState;
+   headerState.hot = state.hovered;
+   headerState.pressed = state.pressed;
+   if (theme->drawPart(Style::Part::HeaderItem, headerState, rect)) {
+      drawText(fitText(_columns[column].title, rect.width - 2 * PADDING, *font), {rect.x + PADDING + 2, rect.y + (rect.height - font->size) / 2}, font, theme->partTextColor(Style::Part::HeaderItem, headerState), font->size, font->spacing);
+      if (state.sort != SortOrder::NONE) {
+         //Windows puts the arrow above the title, centered
+         Style::PartState arrow;
+         arrow.checked = state.sort == SortOrder::ASCENDING;
+         theme->drawPart(Style::Part::HeaderSortArrow, arrow, {rect.x, rect.y, rect.width, rect.height / 3});
+      }
+      return;
+   }
    drawRectangle(rect, state.pressed ? palette.controlActive : state.hovered ? palette.hoverRow : palette.surface);
    drawLine({{rect.x, rect.y + rect.height - 1}, {rect.x + rect.width, rect.y + rect.height - 1}}, 1, palette.border);
    float textWidth = rect.width - 2 * PADDING - (state.sort != SortOrder::NONE ? 2 * ARROW + PADDING : 0);
@@ -597,10 +639,10 @@ Handled Tree::_unhandled_input(const InputEvent& event) {
              }
              auto itemAtClick = implDetailsAt.value()->item;
              //expand/shrink branch
-             if (!btnEvent.isDown && _indentWidth > 0 && !itemAtClick->_children.empty() && itemAtClick->getExpandable()) {
+             if (!btnEvent.isDown && indentWidth() > 0 && !itemAtClick->_children.empty() && itemAtClick->getExpandable()) {
                 //a single click on its arrow, if rows have one
-                float arrowLeft = ((float)itemAtClick->_generation - (_hideRoot ? 1 : 0)) * _indentWidth;
-                if (localPos.x >= arrowLeft && localPos.x < arrowLeft + _indentWidth) {
+                float arrowLeft = ((float)itemAtClick->_generation - (_hideRoot ? 1 : 0)) * indentWidth();
+                if (localPos.x >= arrowLeft && localPos.x < arrowLeft + indentWidth()) {
                    itemAtClick->setExpanded(!itemAtClick->getExpanded());
                    refresh();
                    _lastClicked.reset(); //so a quick second click on the arrow toggles it again, rather than counting as a double click

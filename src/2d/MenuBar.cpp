@@ -45,7 +45,17 @@ void DropDownMenu::_init() {
 void DropDownMenu::render2D(RenderContext&) const {
    const auto& palette = theme->palette;
    const auto& metrics = theme->metrics;
-   theme->drawBox(getSizeRect(), palette.field, palette.border, 6);
+   if (theme->drawPart(Style::Part::MenuPopup, {}, getSizeRect())) {
+      for (const auto& entry : _entries){
+         Style::PartState state;
+         state.hot = _activeEntry && _activeEntry.value() == entry.get();
+         if (state.hot) theme->drawPart(Style::Part::MenuPopupItem, state, entry->_area.copy().embiggen(-2));
+         auto textPos = entry->_area.copy().pushX(metrics.padX).pushY(_rowSpacing / 2).pos();
+         drawText(entry->_text, textPos, theme->font, theme->partTextColor(Style::Part::MenuPopupItem, state), theme->font->size, theme->font->spacing);
+      }
+      return;
+   }
+   theme->drawBox(getSizeRect(), palette.field, palette.border, theme->metrics.containerRadius);
    if (_activeEntry){
       //a copy: embiggen on the entry's own rect would shrink it in place, a little more each frame
       auto highlight = _activeEntry.value()->_area.copy().embiggen(-2);
@@ -207,10 +217,22 @@ void MenuBar::render2D(RenderContext&) const {
    //via setVisible(false) in hideAllDropDowns(), which never runs close().
    const auto& palette = theme->palette;
    const auto& metrics = theme->metrics;
-   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
+   bool open = _openEntry && _lastDrop && _lastDrop->getVisible();
+   if (theme->drawPart(Style::Part::MenuBar, {}, getSizeRect())) {
+      for (const auto& entry : _entries){
+         Style::PartState state;
+         state.pressed = open && _openEntry.value() == entry.get();
+         state.hot = _activeEntry && _activeEntry.value() == entry.get();
+         if (state.pressed || state.hot) theme->drawPart(Style::Part::MenuBarItem, state, entry->_area);
+         auto textSize = measureText(entry->_text, theme->font);
+         Pos<float> textPos = {entry->_area.x + (entry->_area.width - textSize.x) / 2, entry->_area.y + (entry->_area.height - textSize.y) / 2};
+         drawText(entry->_text, textPos, theme->font, theme->partTextColor(Style::Part::MenuBarItem, state), theme->font->size, theme->font->spacing);
+      }
+      return;
+   }
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, theme->metrics.containerRadius);
    //entries are pills inset from the bar's edges
    auto pill = [&](const MenuEntry& entry){return entry._area.embiggen(-3);};
-   bool open = _openEntry && _lastDrop && _lastDrop->getVisible();
    if (open){
       auto r = pill(*_openEntry.value());
       drawRectangleRounded(r, Theme::roundness(r, metrics.radius), metrics.segments, palette.selection);

@@ -13,12 +13,17 @@ namespace ReyEngine {
    public:
       NativeWindowsTheme(const std::string& instanceName = "NativeWindowsTheme");
       bool drawPart(Style::Part, const Style::PartState&, const Rect<float>&) const override;
+      [[nodiscard]] bool hasPart(Style::Part) const override;
+      [[nodiscard]] ColorRGBA partTextColor(Style::Part, const Style::PartState&) const override;
    protected:
       std::shared_ptr<Theme> _clone() const override {return std::shared_ptr<Theme>(new NativeWindowsTheme(*this));}
       NativeWindowsTheme(const NativeWindowsTheme&) = default;
    private:
       struct Cache;
       std::shared_ptr<Cache> _cache; //shared with copies: the parts look the same in all of them
+      ColorRGBA _highlight;       //COLOR_HIGHLIGHT and COLOR_HIGHLIGHTTEXT: a combo box's open list marks rows with them
+      ColorRGBA _highlightText;
+      ColorRGBA _listFrame;       //COLOR_WINDOWFRAME: that list's edge
    };
 }
 #endif

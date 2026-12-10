@@ -19,10 +19,16 @@ namespace ReyEngine::NativeWin32 {
    /// Paints the part as Windows would at width x height. Empty when the system's theme can't draw it.
    Pixels paintPart(Style::Part, const Style::PartState&, int width, int height);
 
-   /// The part's own size, for parts that have one (checkboxes); false otherwise.
-   bool naturalSize(Style::Part, int& width, int& height);
+   /// The part's own size, for parts drawn at one (checkboxes, tree expanders, sort arrows); false otherwise.
+   bool naturalSize(Style::Part, const Style::PartState&, int& width, int& height);
+
+   /// Whether the system's theme has the part
+   bool hasPart(Style::Part);
 
    struct RGB {uint8_t r, g, b;};
+   /// the color the theme gives text on the part, when it gives one
+   bool textColor(Style::Part, const Style::PartState&, RGB& out);
+
    /// the system colors the palette is built from
    struct SystemColors {
       RGB face;          //COLOR_BTNFACE: dialogs and controls
@@ -35,13 +41,14 @@ namespace ReyEngine::NativeWin32 {
       RGB darkShadow;    //COLOR_3DDKSHADOW
       RGB infoBack;      //COLOR_INFOBK: tooltips
       RGB infoText;      //COLOR_INFOTEXT
+      RGB windowFrame;   //COLOR_WINDOWFRAME: the edge of a combo box's open list
    };
    SystemColors systemColors();
 
    /// the font Windows uses for dialogs and controls (the message font)
    struct SystemFont {
       std::string file;  //the font file, when one could be found
-      int pixelHeight = 0;
+      int pixelHeight = 0; //its whole height, ascent and descent: what raylib's LoadFontEx calls its size
    };
    SystemFont systemFont();
 

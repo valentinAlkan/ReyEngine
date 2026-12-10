@@ -21,7 +21,7 @@ void Panel::render2D(RenderContext&) const {
    //draw the header
    const auto& palette = theme->palette;
    const auto& metrics = theme->metrics;
-   theme->drawBox(getSizeRect(), palette.surface, palette.border, 6);
+   theme->drawBox(getSizeRect(), palette.surface, palette.border, theme->metrics.containerRadius);
    drawLine(_header.rect.bottom(), 1.0, palette.border);
    //the close button: an x on danger, darker while held
    auto close = _header.btnClose.embiggen(-2);

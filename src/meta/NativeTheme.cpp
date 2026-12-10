@@ -2,6 +2,7 @@
 #include "NativeTheme.h"
 #include "NativeThemeWin32Paint.h"
 #include <cmath>
+#include <optional>
 #include <unordered_map>
 
 using namespace ReyEngine;
@@ -13,7 +14,9 @@ struct NativeWindowsTheme::Cache {
    // fill this without end, so it is emptied when it gets this big.
    static constexpr size_t MAX_ENTRIES = 512;
    std::unordered_map<uint64_t, std::unique_ptr<ReyTexture>> textures;
-   std::unordered_map<int, Size<int>> naturalSizes; //by part; {0,0} when the part has none
+   std::unordered_map<unsigned, Size<int>> naturalSizes; //by part and state; {0,0} when the part has none
+   std::unordered_map<int, bool> has;                    //by part
+   std::unordered_map<uint64_t, std::optional<ColorRGBA>> textColors; //by part and state
 
    /// the texture, painted the first time it's asked for; null when UxTheme can't draw it
    const ReyTexture* get(Part part, const PartState& state, int w, int h) {
@@ -29,12 +32,27 @@ struct NativeWindowsTheme::Cache {
       }
       return (textures[key] = std::move(texture)).get();
    }
-   Size<int> naturalSize(Part part) {
-      auto it = naturalSizes.find((int)part);
+   Size<int> naturalSize(Part part, const PartState& state) {
+      unsigned key = ((unsigned)part << 8) | state.bits();
+      auto it = naturalSizes.find(key);
       if (it != naturalSizes.end()) return it->second;
       int w = 0, h = 0;
-      if (!NativeWin32::naturalSize(part, w, h)) w = h = 0;
-      return naturalSizes[(int)part] = {w, h};
+      if (!NativeWin32::naturalSize(part, state, w, h)) w = h = 0;
+      return naturalSizes[key] = {w, h};
+   }
+   bool hasPart(Part part) {
+      auto it = has.find((int)part);
+      if (it != has.end()) return it->second;
+      return has[(int)part] = NativeWin32::hasPart(part);
+   }
+   std::optional<ColorRGBA> textColor(Part part, const PartState& state) {
+      uint64_t key = ((uint64_t)part << 8) | state.bits();
+      auto it = textColors.find(key);
+      if (it != textColors.end()) return it->second;
+      NativeWin32::RGB rgb{};
+      std::optional<ColorRGBA> color;
+      if (NativeWin32::textColor(part, state, rgb)) color = ColorRGBA(rgb.r, rgb.g, rgb.b);
+      return textColors[key] = color;
    }
 };
 
@@ -63,6 +81,9 @@ NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
    palette.selection = ColorRGBA(0xCC, 0xE8, 0xFF);    //Explorer's selected rows
    palette.hoverRow = ColorRGBA(0xE5, 0xF3, 0xFF);     //and its hovered ones
    palette.tooltip = c(sys.infoBack);
+   _highlight = c(sys.highlight);
+   _highlightText = c(sys.highlightText);
+   _listFrame = c(sys.windowFrame);
 
    //Windows' controls are square
    metrics.radius = 0;
@@ -71,18 +92,23 @@ NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
    metrics.scrollbarWidth = (float)NativeWin32::scrollbarWidth();
    metrics.minThumbSize = (float)NativeWin32::minThumbSize();
    metrics.frameWidth = 1; //Frame (a list box's edge): its scroll bars sit inside it
+   metrics.containerRadius = 0;
 
    auto sysFont = NativeWin32::systemFont();
    if (!sysFont.file.empty() && sysFont.pixelHeight > 0) {
-      auto loaded = std::make_shared<ReyEngineFont>(sysFont.file, sysFont.pixelHeight);
+      //raylib keeps each glyph's advance in whole pixels: at the font's own size that rounding shows (a letter
+      // pulled into the next). Loaded at twice the size and drawn scaled down, it's half as much.
+      static constexpr int OVERSAMPLE = 2;
+      auto loaded = std::make_shared<ReyEngineFont>(sysFont.file, sysFont.pixelHeight * OVERSAMPLE);
       if (!loaded->isDefault) {
+         SetTextureFilter(loaded->font.texture, TEXTURE_FILTER_BILINEAR);
          loaded->size = (float)sysFont.pixelHeight;
          loaded->spacing = 0;
          loaded->color = palette.text;
          loaded->colorDisabled = palette.textDisabled;
          font = loaded;
          metrics.fontSize = (float)sysFont.pixelHeight;
-         metrics.rowHeight = std::round(sysFont.pixelHeight * 1.75f);
+         metrics.rowHeight = std::round(sysFont.pixelHeight * 1.3f);
       }
    }
 }
@@ -91,7 +117,18 @@ NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
 bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<float>& rect) const {
    //whole pixels: the parts are bitmaps, and stretching them by a fraction blurs their edges
    Rect<float> at = {std::round(rect.x), std::round(rect.y), std::round(rect.width), std::round(rect.height)};
-   auto natural = _cache->naturalSize(part);
+   //a combo box's open list is a plain list box, which the theme leaves to the system colors
+   switch (part) {
+      case Part::PopupList:
+         drawRectangle(at, palette.field);
+         drawRectangleLines(at, 1, _listFrame);
+         return true;
+      case Part::PopupListItem:
+         if (state.hot) drawRectangle(at, _highlight);
+         return true;
+      default: break;
+   }
+   auto natural = _cache->naturalSize(part, state);
    if (natural.x > 0) {
       at = {std::round(rect.x + (rect.width - natural.x) / 2), std::round(rect.y + (rect.height - natural.y) / 2), (float)natural.x, (float)natural.y};
    }
@@ -100,4 +137,19 @@ bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<
    if (!texture) return false;
    drawTexture(*texture, {0, 0, at.width, at.height}, at, Colors::white);
    return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool NativeWindowsTheme::hasPart(Part part) const {
+   if (part == Part::PopupList || part == Part::PopupListItem) return true;
+   return _cache->hasPart(part);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColorRGBA NativeWindowsTheme::partTextColor(Part part, const PartState& state) const {
+   if (part == Part::PopupListItem && state.hot) return _highlightText;
+   if (!state.disabled) {
+      if (auto color = _cache->textColor(part, state)) return color.value();
+   }
+   return Theme::partTextColor(part, state);
 }
