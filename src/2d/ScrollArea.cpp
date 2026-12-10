@@ -28,7 +28,7 @@ void ScrollArea::render2D(RenderContext&) const {
    //the old Canvas-based implementation got this from ClearBackground on its render target
    const auto& theme = getTheme();
    if (!theme.drawPart(Style::Part::Frame, {.hot = isHovered()}, getSizeRect())) {
-      theme.drawBox(getSizeRect(), theme.palette.surface, theme.palette.border, 6);
+      theme.drawBox(getSizeRect(), theme.palette.surface, theme.palette.border, theme.metrics.containerRadius);
    }
    //the corner between the two scroll bars, which neither covers
    if (_vslider && _vslider->getVisible() && _hslider && _hslider->getVisible()) {
@@ -151,25 +151,42 @@ void ScrollArea::refreshScroll() {
    const float inset = getTheme().metrics.frameWidth;
    const Size<R_FLOAT> ourSize = {std::max<R_FLOAT>(0, getWidth() - inset * 2), std::max<R_FLOAT>(0, getHeight() - inset * 2)};
 
-   //How far the content reaches. getChildBoundingBox() already unions the content node's
-   //own size rect with its children, so this is never smaller than the viewport.
-   const auto contentBox = _content->getChildBoundingBox();
-   const Size<R_FLOAT> contentSize = {std::max(contentBox.width, ourSize.x),
-                                      std::max(contentBox.height, ourSize.y)};
-
-   //Resolves both axes together: a bar on one axis eats into the other's viewport, which
-   //can be exactly what makes the other bar necessary.
    const float sliderSize = getTheme().metrics.scrollbarWidth;
-   _scroll.layout(contentSize, ourSize, sliderSize);
+   //Sizing the content can resize what's in it (anchored children follow its width), which can change what
+   //the bars need - news that arrives while _refreshing, so is dropped. So go again until the content holds
+   //still: a bar appearing only ever shrinks the viewport, so this settles in a pass or two.
+   //How far the children reach, from the content's top left. Not getChildBoundingBox(), which counts the content
+   //node's own size too: that's the last viewport, so a bar showing on one axis would make the content look as
+   //wide as the area was without it, and call for the other bar.
+   auto childExtent = [this](){
+      Size<R_FLOAT> extent = {0, 0};
+      for (auto& child : _content->getChildren()) {
+         auto isWidget = child->as<Widget>();
+         if (!isWidget || !isWidget.value()->getVisible()) continue;
+         auto r = isWidget.value()->getRect();
+         extent.x = std::max(extent.x, r.x + r.width);
+         extent.y = std::max(extent.y, r.y + r.height);
+      }
+      return extent;
+   };
+   for (int pass = 0; pass < 3; pass++) {
+      const auto contentSize = childExtent();
 
-   //the model sets bar visibility from need; the hide flags override it
-   if (_vslider) _vslider->setVisible(!_hideVSlider && _scroll.needsVBar());
-   if (_hslider) _hslider->setVisible(!_hideHSlider && _scroll.needsHBar());
+      //Resolves both axes together: a bar on one axis eats into the other's viewport, which
+      //can be exactly what makes the other bar necessary.
+      _scroll.layout(contentSize, ourSize, sliderSize);
 
-   const auto viewportSize = getViewportSize();
-   if (_viewport) _viewport->setRect({{inset, inset}, viewportSize});
-   //content matches the viewport so anchored/FILL children fill the visible area
-   if (_content->getSize() != viewportSize) _content->setSize(viewportSize);
+      //the model sets bar visibility from need; the hide flags override it
+      if (_vslider) _vslider->setVisible(!_hideVSlider && _scroll.needsVBar());
+      if (_hslider) _hslider->setVisible(!_hideHSlider && _scroll.needsHBar());
+
+      const auto viewportSize = getViewportSize();
+      if (_viewport) _viewport->setRect({{inset, inset}, viewportSize});
+      //content matches the viewport so anchored/FILL children fill the visible area
+      if (_content->getSize() == viewportSize) break; //nothing in it moved
+      _content->setSize(viewportSize);
+      if (childExtent() == contentSize) break;
+   }
 
    //with both bars showing, neither takes the corner between them
    const bool bothBars = _vslider && _vslider->getVisible() && _hslider && _hslider->getVisible();
