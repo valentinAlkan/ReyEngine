@@ -36,7 +36,7 @@ namespace ReyEngine::Physics3D {
    /// broken into more cells than maxCells, all of it crumbles.
    class DestructibleSolid3D {
    public:
-      static constexpr size_t DEFAULT_MAX_CELLS = 256;
+      static constexpr size_t DEFAULT_MAX_CELLS = 768;
       static constexpr float DEFAULT_MIN_VOLUME = 1.5e-4f;  //cubic metres (a cube about 5 cm on a side)
       static constexpr float DEFAULT_MIN_THICKNESS = 0.012f; //metres
       /// how much two faces must lie against each other for cells to hold together (square metres)

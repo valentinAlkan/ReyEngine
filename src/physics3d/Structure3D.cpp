@@ -5,7 +5,8 @@ using namespace ReyEngine::Physics3D;
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::vector<std::vector<char>> ReyEngine::Physics3D::heldUp(const std::vector<const DestructibleSolid3D*>& solids,
-                                                            const std::vector<ConvexPolyhedron>& anchors, const SupportSettings& s) {
+                                                            const std::vector<ConvexPolyhedron>& anchors, const SupportSettings& s,
+                                                            const std::vector<RestingOn>& resting) {
    std::vector<std::vector<char>> held(solids.size());
    struct Ref {uint32_t solid, cell; float lo, hi;};
    std::vector<Ref> all;
@@ -44,11 +45,23 @@ std::vector<std::vector<char>> ReyEngine::Physics3D::heldUp(const std::vector<co
          if (anchored) {held[i][c] = 1; stack.push_back({(uint32_t)i, (uint32_t)c});}
       }
    }
+   // what's known to rest where it is: on the level, held now; on another solid, held when that is, where it rests
+   auto holdWhere = [&](const RestingOn& r){
+      if (r.upper >= solids.size()) return;
+      for (size_t c = 0; c < solids[r.upper]->getCells().size(); c++) {
+         if (held[r.upper][c] || !solids[r.upper]->getCells()[c].bounds().overlaps(r.where)) continue;
+         held[r.upper][c] = 1;
+         stack.push_back({(uint32_t)r.upper, (uint32_t)c});
+      }
+   };
+   for (const RestingOn& r : resting) if (r.lower == RestingOn::LEVEL) holdWhere(r);
    while (!stack.empty()) {
       const auto [i, c] = stack.back();
       stack.pop_back();
       for (uint32_t n : solids[i]->getNeighbours()[c]) if (!held[i][n]) {held[i][n] = 1; stack.push_back({i, n});}
       for (const Ref& r : above[i][c]) if (!held[r.solid][r.cell]) {held[r.solid][r.cell] = 1; stack.push_back({r.solid, r.cell});}
+      const Aabb cell = solids[i]->getCells()[c].bounds();
+      for (const RestingOn& r : resting) if (r.lower == i && cell.overlaps(r.where)) holdWhere(r);
    }
    return held;
 }

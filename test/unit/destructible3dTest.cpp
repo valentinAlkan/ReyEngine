@@ -221,6 +221,14 @@ int main(){
       CHECK(all(heldUp({&fallen}, {ground})[0], 1));
       DestructibleSolid3D floating(ConvexPolyhedron::box({4, 0.4f, 0}, {0.3f, 0.05f, 0.3f}));
       CHECK(all(heldUp({&floating}, {ground})[0], 0));
+      // known to rest on something (a rough spot of it, say, or a corner): held, while that is, where it rests
+      DestructibleSolid3D base(ConvexPolyhedron::box({4, 0.25f, 0}, {0.3f, 0.25f, 0.3f}));
+      DestructibleSolid3D perched(ConvexPolyhedron::box({}, {0.2f, 0.2f, 0.2f}).transformed(Quat::axisAngle({0, 0, 1}, 0.785f).matrix(), {4, 0.8f, 0}));
+      const Aabb corner{{3.95f, 0.45f, -0.25f}, {4.05f, 0.55f, 0.25f}};
+      CHECK(all(heldUp({&base, &perched}, {ground})[1], 0)); //(on a corner: no faces lie against each other)
+      CHECK(all(heldUp({&base, &perched}, {ground}, {}, {{1, 0, corner}})[1], 1));
+      CHECK(all(heldUp({&base, &perched}, {}, {}, {{1, 0, corner}})[1], 0)); //(the base held by nothing: nor's what's on it)
+      CHECK(all(heldUp({&perched}, {}, {}, {{0, RestingOn::LEVEL, corner}})[0], 1));
    }
    {  // fractured: as many pieces as asked (or as small as allowed), the volume kept
       const auto lump = jaggedLump({}, 0.5f, 3);
