@@ -33,6 +33,8 @@ namespace ReyEngine::Physics3D {
       /// where a point that was at local, relative to where it started, is now
       [[nodiscard]] V3 point(const V3& fromStart) const {return _center + _axes[0] * fromStart.x + _axes[1] * fromStart.y + _axes[2] * fromStart.z;}
       [[nodiscard]] bool isAsleep() const {return _asleep;}
+      /// to look again at what's under it, when that may have gone (it sleeps again at once if it's still held)
+      void wake() {_asleep = false;}
       /// its long axis now (unit; zero for a ball)
       [[nodiscard]] V3 getLongAxis() const {return point(_longAxis) - _center;}
       [[nodiscard]] const DebrisSettings& getSettings() const {return _settings;}
