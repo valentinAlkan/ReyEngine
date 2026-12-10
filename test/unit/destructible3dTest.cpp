@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include "Destructible3D.h"
+#include "Structure3D.h"
 #include "UnitTest.h"
 
 using namespace ReyEngine::Physics3D;
@@ -109,42 +109,118 @@ int main(){
    {  // a wall carved: a hole in it, the surface closed and facing out, the volume gone what the carves took
       const auto solid = ConvexPolyhedron::box({0, 1, 0}, {2, 1, 0.25f});
       DestructibleSolid3D wall(solid);
-      CHECK(wall.getSurface().size() == 12);
+      CHECK(wall.getSurface().size() == 12 && wall.getCells().size() == 1);
       CHECK(near(volumeOf(wall.getTriangles()), 4));
       double taken = 0;
+      const uint32_t revision = wall.getRevision();
       for (int i = 0; i < 6; i++) {
          const V3 at(-1.5f + 0.5f * i, 1 + 0.1f * i, 0.25f);
-         CHECK(wall.carve(jaggedLump(at, 0.3f, 100 + i)));
-         taken += volumeOf(wall.removedBy(wall.getCarves().size() - 1));
+         const auto done = wall.carve(jaggedLump(at, 0.3f, 100 + i));
+         CHECK(done && !done->removed.empty() && !done->collapsed);
+         if (done) taken += volumeOf(done->removed) + volumeOf(done->crumbled);
          CHECK(closed(wall.getTriangles(), 2e-3));
          CHECK(near(volumeOf(wall.getTriangles()), 4 - taken, 2e-3));
+         CHECK(near(wall.volume(), 4 - taken, 2e-3));
       }
-      CHECK(wall.getRevision() == 6);
+      CHECK(wall.getRevision() == revision + 6);
+      CHECK(wall.components().size() == 1); //(holes, but all one piece)
+      std::printf("a wall with 6 holes: %zu cells, %zu triangles\n", wall.getCells().size(), wall.getSurface().size());
       CHECK(std::any_of(wall.getSurface().begin(), wall.getSurface().end(), [](const SurfaceTriangle& s){return s.fracture;}));
+      CHECK(std::any_of(wall.getSurface().begin(), wall.getSurface().end(), [](const SurfaceTriangle& s){return !s.fracture;}));
       CHECK(!wall.contains({-1.5f, 1, 0.24f}));   //in the first hole
       CHECK(wall.contains({0, 0.2f, 0}));         //low in the middle, untouched
       // overlapping carves: the second takes only what the first didn't
       DestructibleSolid3D block(ConvexPolyhedron::box({}, {1, 1, 1}));
-      CHECK(block.carve(ConvexPolyhedron::box({1, 0, 0}, {0.5f, 0.5f, 0.5f})));
-      CHECK(block.carve(ConvexPolyhedron::box({0.75f, 0, 0}, {0.5f, 0.5f, 0.5f})));
-      CHECK(near(volumeOf(block.removedBy(0)), 0.5));
-      CHECK(near(volumeOf(block.removedBy(1)), 0.25));
+      const auto first = block.carve(ConvexPolyhedron::box({1, 0, 0}, {0.5f, 0.5f, 0.5f}));
+      const auto second = block.carve(ConvexPolyhedron::box({0.75f, 0, 0}, {0.5f, 0.5f, 0.5f}));
+      CHECK(first && near(volumeOf(first->removed), 0.5) && first->crumbled.empty());
+      CHECK(second && near(volumeOf(second->removed), 0.25));
       CHECK(near(volumeOf(block.getTriangles()), 8 - 0.75, 1e-3));
       CHECK(closed(block.getTriangles()));
       // right through: a tunnel
-      CHECK(block.carve(ConvexPolyhedron::box({0, 0, 0}, {0.2f, 0.2f, 3})));
+      CHECK(block.carve(ConvexPolyhedron::box({0, 0, 0}, {0.2f, 0.2f, 3})).has_value());
       CHECK(near(volumeOf(block.getTriangles()), 8 - 0.75 - 0.16 * 2, 1e-3));
       CHECK(closed(block.getTriangles()));
    }
-   {  // carves that take nothing, and a full solid, are refused
-      DestructibleSolid3D block(ConvexPolyhedron::box({}, {1, 1, 1}), 2);
+   {  // carves that take nothing are refused
+      DestructibleSolid3D block(ConvexPolyhedron::box({}, {1, 1, 1}));
       CHECK(!block.carve(ConvexPolyhedron::box({5, 0, 0}, {0.5f, 0.5f, 0.5f}))); //misses
-      CHECK(block.carve(ConvexPolyhedron::box({1, 0, 0}, {0.5f, 0.5f, 0.5f})));
+      CHECK(block.carve(ConvexPolyhedron::box({1, 0, 0}, {0.5f, 0.5f, 0.5f})).has_value());
+      const uint32_t revision = block.getRevision();
       CHECK(!block.carve(ConvexPolyhedron::box({1.2f, 0, 0}, {0.2f, 0.2f, 0.2f}))); //all in that hole already
-      CHECK(block.getCarves().size() == 1);
-      CHECK(block.carve(ConvexPolyhedron::box({-1, 0, 0}, {0.5f, 0.5f, 0.5f})));
-      CHECK(block.isFull());
-      CHECK(!block.carve(ConvexPolyhedron::box({0, 1, 0}, {0.5f, 0.5f, 0.5f}))); //full
+      CHECK(block.getRevision() == revision);
+   }
+   {  // cells: a notch cut from a box's edge leaves pieces merged back to as few as are convex (two, here), glued
+      DestructibleSolid3D block(ConvexPolyhedron::box({}, {1, 1, 1}));
+      CHECK(block.carve(ConvexPolyhedron::box({1, 1, 0}, {0.5f, 0.5f, 2})).has_value()); //(the full length of an edge)
+      CHECK(block.getCells().size() == 2);
+      CHECK(block.getNeighbours()[0].size() == 1 && block.components().size() == 1);
+      // two blocks side by side merge into one; a box and a turned one don't
+      const auto a = ConvexPolyhedron::box({0, 0, 0}, {1, 1, 1}), b = ConvexPolyhedron::box({2, 0, 0}, {1, 1, 1});
+      const auto ab = a.mergedWith(b);
+      CHECK(ab && near(ab->volume(), 16, 1e-3) && ab->faces().size() == 6);
+      CHECK(!a.mergedWith(ConvexPolyhedron::box({2, 0.5f, 0}, {1, 1, 1})));             //(offset: an L, not convex)
+      CHECK(!a.mergedWith(ConvexPolyhedron::box({2.5f, 0, 0}, {1, 1, 1})));             //(apart)
+      CHECK(near(ConvexPolyhedron::box({}, {1, 0.1f, 2}).thickness(), 0.2, 1e-5));
+   }
+   {  // cut right through: two pieces, each found, and one taken away leaves the other whole
+      DestructibleSolid3D beam(ConvexPolyhedron::box({0, 1, 0}, {2, 0.2f, 0.2f}));
+      const auto cut = beam.carve(ConvexPolyhedron::box({0.5f, 1, 0}, {0.1f, 1, 1}));
+      CHECK(cut && cut->crumbled.empty());
+      const auto parts = beam.components();
+      CHECK(parts.size() == 2);
+      const auto taken = beam.take(parts[1]);
+      CHECK(taken.size() == parts[1].size() && beam.components().size() == 1);
+      CHECK(near(beam.volume() + volumeOf(taken), 3.8 * 0.16, 1e-3));
+      CHECK(closed(beam.getTriangles()));
+      // made a solid of its own, moved: the same volume, the made faces moved with it (still not fracture)
+      DestructibleSolid3D piece(taken, beam.getMadeFaces());
+      const DestructibleSolid3D moved = piece.transformed(Quat::axisAngle({0, 1, 0}, 0.5f).matrix(), {0, 3, 0});
+      CHECK(near(moved.volume(), piece.volume(), 1e-4) && moved.bounds().lo.y > 2.5f);
+      size_t made = 0, broken = 0;
+      for (const auto& t : moved.getSurface()) (t.fracture ? broken : made)++;
+      CHECK(made > 0 && broken > 0);
+   }
+   {  // slivers crumble: a carve leaving a skin a few millimetres thick takes it too
+      DestructibleSolid3D slab(ConvexPolyhedron::box({}, {1, 1, 0.5f}));
+      const auto done = slab.carve(ConvexPolyhedron::box({0, 0, 0.1f}, {2, 2, 0.395f})); //(0.005 left at the back)
+      CHECK(done && !done->crumbled.empty() && done->removed.size() == 1);
+      CHECK(near(slab.volume() + volumeOf(done->removed) + volumeOf(done->crumbled), 4, 1e-3));
+      CHECK(slab.volume() < 1.9f);
+   }
+   {  // broken into more cells than it may have: it all crumbles, and says so
+      DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}), 12);
+      SplitMix64 rng(9);
+      bool collapsed = false;
+      for (int i = 0; i < 200 && !collapsed; i++) {
+         const V3 at(rng.range(-3, 3), rng.range(0, 3), 0.3f);
+         if (auto done = wall.carve(jaggedLump(at, 0.3f, rng.next()))) collapsed = done->collapsed;
+      }
+      CHECK(collapsed && wall.empty() && wall.getSurface().empty());
+   }
+   {  // what holds up what: a stack of breakables on the ground stands; cut the bottom one in two, high up: its top half
+      // and all above it are held by nothing
+      const ConvexPolyhedron ground = ConvexPolyhedron::box({0, -0.5f, 0}, {10, 0.5f, 10});
+      DestructibleSolid3D bottom(ConvexPolyhedron::box({0, 0.5f, 0}, {0.5f, 0.5f, 0.5f}));
+      DestructibleSolid3D middle(ConvexPolyhedron::box({0, 1.5f, 0}, {0.5f, 0.5f, 0.5f}));
+      DestructibleSolid3D top(ConvexPolyhedron::box({0.3f, 2.5f, 0}, {0.5f, 0.5f, 0.5f})); //(overhanging, still on it)
+      DestructibleSolid3D beside(ConvexPolyhedron::box({1.5f, 1.5f, 0}, {0.5f, 0.5f, 0.5f})); //(against middle's side, above the ground)
+      auto held = [&]{return heldUp({&bottom, &middle, &top, &beside}, {ground});};
+      auto all = [](const std::vector<char>& h, char v){return std::all_of(h.begin(), h.end(), [v](char c){return c == v;});};
+      auto h = held();
+      CHECK(all(h[0], 1) && all(h[1], 1) && all(h[2], 1) && all(h[3], 0));
+      CHECK(bottom.carve(ConvexPolyhedron::box({0, 0.7f, 0}, {2, 0.05f, 2})).has_value()); //sliced through
+      h = held();
+      CHECK(bottom.components().size() == 2);
+      int heldCells = 0, loose = 0;
+      for (size_t c = 0; c < bottom.getCells().size(); c++) (h[0][c] ? heldCells : loose)++;
+      CHECK(heldCells >= 1 && loose >= 1);
+      CHECK(all(h[1], 0) && all(h[2], 0));
+      // resting a little apart, a little turned (as fallen things come to rest), still held
+      DestructibleSolid3D fallen(ConvexPolyhedron::box({}, {0.3f, 0.3f, 0.3f}).transformed(Quat::axisAngle({1, 0, 0}, 0.05f).matrix(), {4, 0.31f, 0}));
+      CHECK(all(heldUp({&fallen}, {ground})[0], 1));
+      DestructibleSolid3D floating(ConvexPolyhedron::box({4, 0.4f, 0}, {0.3f, 0.05f, 0.3f}));
+      CHECK(all(heldUp({&floating}, {ground})[0], 0));
    }
    {  // fractured: as many pieces as asked (or as small as allowed), the volume kept
       const auto lump = jaggedLump({}, 0.5f, 3);
@@ -164,19 +240,23 @@ int main(){
       };
       CHECK(sameBits(build(), build()));
    }
-   {  // battered: a wall carved as full as it gets, at random, stays closed with the volume right
+   {  // battered: a wall carved at random, many times, stays closed with the volume right (until it collapses)
       SplitMix64 rng(5);
       DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}));
       double taken = 0;
-      int tries = 0;
-      while (!wall.isFull() && tries++ < 500) {
+      int carves = 0;
+      for (int tries = 0; tries < 60; tries++) {
          const V3 at(rng.range(-3, 3), rng.range(0, 3), rng.range(-0.3f, 0.3f));
-         if (wall.carve(jaggedLump(at, rng.range(0.1f, 0.6f), rng.next()))) taken += volumeOf(wall.removedBy(wall.getCarves().size() - 1));
+         if (auto done = wall.carve(jaggedLump(at, rng.range(0.1f, 0.6f), rng.next()))) {
+            carves++;
+            taken += volumeOf(done->removed) + volumeOf(done->crumbled);
+            if (done->collapsed) break;
+         }
       }
-      CHECK(wall.isFull());
       CHECK(closed(wall.getTriangles(), 1e-2));
       CHECK(near(volumeOf(wall.getTriangles()), 3 * 6 * 0.6 - taken, 1e-2));
-      std::printf("a wall with %zu carves: %zu triangles\n", wall.getCarves().size(), wall.getSurface().size());
+      CHECK(near(wall.volume(), 3 * 6 * 0.6 - taken, 1e-2));
+      std::printf("a wall with %d carves: %zu cells, %zu pieces, %zu triangles\n", carves, wall.getCells().size(), wall.components().size(), wall.getSurface().size());
    }
    return UnitTest::result();
 }

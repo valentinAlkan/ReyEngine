@@ -1,5 +1,6 @@
 #include "Convex3D.h"
 #include <algorithm>
+#include <limits>
 
 using namespace ReyEngine;
 using namespace ReyEngine::Physics3D;
@@ -145,6 +146,78 @@ ConvexPolyhedron ConvexPolyhedron::box(const V3& center, const V3& halfExtents, 
    }
    box.updateBounds();
    return box;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ConvexPolyhedron ConvexPolyhedron::fromPlanes(const std::vector<Plane>& planes, const Aabb& within) {
+   if (within.empty()) return {};
+   ConvexPolyhedron out = box(within.center(), within.size() * 0.5f);
+   for (const Plane& p : planes) {
+      out = out.clipped(p);
+      if (out.empty()) break;
+   }
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ConvexPolyhedron ConvexPolyhedron::transformed(const Mat3& rotation, const V3& translation) const {
+   ConvexPolyhedron out;
+   for (size_t i = 0; i < _faces.size(); i++) {
+      Polygon f;
+      f.reserve(_faces[i].size());
+      for (const V3& p : _faces[i]) f.push_back(rotation * p + translation);
+      const V3 n = rotation * _planes[i].normal;
+      out.addFace({n, _planes[i].offset + n.dot(translation)}, std::move(f));
+   }
+   out.updateBounds();
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<ConvexPolyhedron> ConvexPolyhedron::mergedWith(const ConvexPolyhedron& other) const {
+   if (empty() || other.empty() || !_bounds.grown(PLANE_EPSILON * 2).overlaps(other._bounds)) return {};
+   // the plane they meet on: a face of each, back to back
+   int mine = -1, theirs = -1;
+   for (size_t i = 0; i < _planes.size() && mine < 0; i++) {
+      for (size_t j = 0; j < other._planes.size(); j++) {
+         if (_planes[i].normal.dot(other._planes[j].normal) < -0.99999f && std::fabs(_planes[i].offset + other._planes[j].offset) <= PLANE_EPSILON) {
+            mine = (int)i;
+            theirs = (int)j;
+            break;
+         }
+      }
+   }
+   if (mine < 0) return {};
+   // neither past any other face of the other's: then together they're the space behind all those faces
+   auto within = [](const ConvexPolyhedron& a, int skip, const ConvexPolyhedron& b){
+      for (size_t i = 0; i < a._planes.size(); i++) {
+         if ((int)i == skip) continue;
+         for (const Polygon& f : b._faces) for (const V3& p : f) if (a._planes[i].distance(p) > PLANE_EPSILON) return false;
+      }
+      return true;
+   };
+   if (!within(*this, mine, other) || !within(other, theirs, *this)) return {};
+   std::vector<Plane> planes;
+   for (size_t i = 0; i < _planes.size(); i++) if ((int)i != mine) planes.push_back(_planes[i]);
+   for (size_t j = 0; j < other._planes.size(); j++) if ((int)j != theirs) planes.push_back(other._planes[j]);
+   Aabb box = _bounds;
+   box.add(other._bounds);
+   ConvexPolyhedron merged = fromPlanes(planes, box.grown(0.01f));
+   // (it must be all of both, and only them: their faces must have been back to back over the whole of each)
+   const float together = volume() + other.volume();
+   if (merged.empty() || std::fabs(merged.volume() - together) > 1e-3f * together + 1e-7f) return {};
+   return merged;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float ConvexPolyhedron::thickness() const {
+   float thinnest = std::numeric_limits<float>::max();
+   for (const Plane& p : _planes) {
+      float deepest = 0;
+      for (const Polygon& f : _faces) for (const V3& c : f) deepest = std::max(deepest, -p.distance(c));
+      thinnest = std::min(thinnest, deepest);
+   }
+   return empty() ? 0 : thinnest;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -294,6 +367,69 @@ void Physics3D::subtractPolygon(const Polygon& polygon, const ConvexPolyhedron& 
       if (remaining.empty()) return;
    }
    //(what's left is inside it)
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   /// the planes square to a polygon along its sides, facing out of it
+   void sidePlanes(const Polygon& polygon, const V3& normal, std::vector<Plane>& out){
+      out.clear();
+      for (size_t i = 0; i < polygon.size(); i++) {
+         const V3& p = polygon[i];
+         const V3& q = polygon[(i + 1) % polygon.size()];
+         if (const auto n = (q - p).cross(normal).normalize()) out.push_back(Plane::through(p, *n));
+      }
+   }
+}
+
+void Physics3D::subtractCoplanar(const Polygon& polygon, const Polygon& other, const V3& otherNormal, std::vector<Polygon>& out) {
+   if (polygon.size() < 3) return;
+   std::vector<Plane> sides;
+   sidePlanes(other, otherNormal, sides);
+   // clear of one of its sides: kept whole
+   for (const Plane& p : sides) {
+      if (std::all_of(polygon.begin(), polygon.end(), [&p](const V3& c){return p.distance(c) >= -PLANE_EPSILON;})) {
+         out.push_back(polygon);
+         return;
+      }
+   }
+   Polygon remaining = polygon;
+   for (const Plane& p : sides) {
+      PolygonSplit s = splitPolygon(remaining, p);
+      if (!s.outside.empty()) out.push_back(std::move(s.outside));
+      remaining = std::move(s.inside);
+      if (remaining.empty()) return;
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float Physics3D::contactArea(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos) {
+   if (a.size() < 3 || b.size() < 3 || -planeA.normal.dot(planeB.normal) < minCos) return 0;
+   Polygon remaining = b;
+   // near a's plane...
+   remaining = splitPolygon(remaining, {planeA.normal, planeA.offset + gap}).inside;
+   if (remaining.empty()) return 0;
+   remaining = splitPolygon(remaining, {planeA.normal * -1.f, -(planeA.offset - gap)}).inside;
+   // ...and over a
+   std::vector<Plane> sides;
+   sidePlanes(a, planeA.normal, sides);
+   for (const Plane& p : sides) {
+      if (remaining.empty()) return 0;
+      remaining = splitPolygon(remaining, p).inside;
+   }
+   return remaining.empty() ? 0 : polygonArea(remaining);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float Physics3D::touchingArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap, float minCos, float minUp) {
+   if (a.empty() || b.empty() || !a.bounds().grown(gap).overlaps(b.bounds())) return 0;
+   float area = 0;
+   for (size_t i = 0; i < a.faces().size(); i++) {
+      const Plane& pa = a.planes()[i];
+      if (pa.normal.y < minUp) continue;
+      for (size_t j = 0; j < b.faces().size(); j++) area += contactArea(a.faces()[i], pa, b.faces()[j], b.planes()[j], gap, minCos);
+   }
+   return area;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

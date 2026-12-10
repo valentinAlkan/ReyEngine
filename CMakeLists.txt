@@ -166,6 +166,7 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/Destructible3D.cpp
     src/physics3d/ConvexHull3D.cpp
     src/physics3d/RigidBodies3D.cpp
+    src/physics3d/Structure3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -182,6 +183,7 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/RigidMath3D.h
     src/physics3d/ConvexHull3D.cpp src/physics3d/ConvexHull3D.h
     src/physics3d/RigidBodies3D.cpp src/physics3d/RigidBodies3D.h
+    src/physics3d/Structure3D.cpp src/physics3d/Structure3D.h
     src/math/ReyMath3D.h
 )
 

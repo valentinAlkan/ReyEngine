@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 #include "Geometry3D.h"
+#include "RigidMath3D.h"
 
 namespace ReyEngine::Physics3D {
    /// how near a plane a point is counted as on it (metres): cuts closer than this to a corner go through the corner
@@ -41,9 +42,22 @@ namespace ReyEngine::Physics3D {
    class ConvexPolyhedron {
    public:
       ConvexPolyhedron() = default;
+      ConvexPolyhedron(const ConvexPolyhedron&) = default;
+      ConvexPolyhedron(ConvexPolyhedron&&) noexcept = default; //(so vectors of them move them, growing, not copy)
+      ConvexPolyhedron& operator=(const ConvexPolyhedron&) = default;
+      ConvexPolyhedron& operator=(ConvexPolyhedron&&) noexcept = default;
       /// a box: its centre, half its size along each of its axes, and those axes (unit vectors at right angles, its local
       /// x, y and z in world space)
       [[nodiscard]] static ConvexPolyhedron box(const V3& center, const V3& halfExtents, const std::array<V3, 3>& axes = {V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)});
+      /// what's behind every one of the planes, within a box (which must hold it all); empty if nothing is
+      [[nodiscard]] static ConvexPolyhedron fromPlanes(const std::vector<Plane>& planes, const Aabb& within);
+      /// turned by rotation, then moved by translation
+      [[nodiscard]] ConvexPolyhedron transformed(const Mat3& rotation, const V3& translation) const;
+      /// Both of it and another as one, if together they're convex: they meet on a plane (one's face against the
+      /// other's) and neither sticks out past the other's faces. None if not.
+      [[nodiscard]] std::optional<ConvexPolyhedron> mergedWith(const ConvexPolyhedron& other) const;
+      /// how thin it is: the least of its widths across each of its faces
+      [[nodiscard]] float thickness() const;
       [[nodiscard]] bool empty() const {return _faces.empty();}
       [[nodiscard]] const std::vector<Plane>& planes() const {return _planes;}
       [[nodiscard]] const std::vector<Polygon>& faces() const {return _faces;}
@@ -77,6 +91,17 @@ namespace ReyEngine::Physics3D {
    /// it goes if that face looks the same way (what's behind it is in the polyhedron, hollowed out too), and stays if it
    /// looks the other way, unless the polyhedron wins ties (two carves' faces in the same place: one of them is enough).
    void subtractPolygon(const Polygon& polygon, const ConvexPolyhedron& solid, std::vector<Polygon>& out, bool solidWinsTies = false);
+
+   /// The parts of a polygon outside another convex polygon in (nearly) the same plane, as convex pieces (added to out):
+   /// where it's not covered. The other's sides are cut square to it.
+   void subtractCoplanar(const Polygon& polygon, const Polygon& other, const V3& otherNormal, std::vector<Polygon>& out);
+
+   /// How much of face b (on its plane) lies against face a: within gap of a's plane, over a, the two facing each other
+   /// (normals opposite, no further from it than minCos allows). Its area, in square metres.
+   [[nodiscard]] float contactArea(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos);
+   /// How much of two solids' surfaces lie against each other (contactArea, over all their faces), only counting faces of
+   /// a whose normal points up at least minUp (-1: any).
+   [[nodiscard]] float touchingArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap, float minCos, float minUp = -1);
 
    /// The same random numbers on every platform (splitmix64), for shapes cut from a seed.
    class SplitMix64 {

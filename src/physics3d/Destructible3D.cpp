@@ -46,71 +46,263 @@ std::vector<ConvexPolyhedron> Physics3D::fracture(std::vector<ConvexPolyhedron> 
    return pieces;
 }
 
+namespace {
+   /// two faces on the same plane, back to back
+   bool backToBack(const Plane& a, const Plane& b){
+      return a.normal.dot(b.normal) < -0.99999f && std::fabs(a.offset + b.offset) <= PLANE_EPSILON * 2;
+   }
+   bool samePlane(const Plane& a, const Plane& b){
+      return a.normal.dot(b.normal) > 0.99999f && std::fabs(a.offset - b.offset) <= PLANE_EPSILON * 2;
+   }
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////
-DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCarves)
-: _solid(std::move(solid))
-, _maxCarves(maxCarves)
+DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells)
+: _madeFaces(solid.planes())
+, _maxCells(maxCells)
 {
-   for (const Polygon& f : _solid.faces()) _pieces.push_back({f, NONE});
-   triangulatePieces();
+   if (!solid.empty()) _cells.push_back(std::move(solid));
+   update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool DestructibleSolid3D::carve(const ConvexPolyhedron& piece) {
-   if (isFull() || piece.empty()) return false;
-   // anything of the solid in it that isn't in a hole already?
-   std::vector<ConvexPolyhedron> taken{_solid.intersection(piece)};
-   for (const auto& c : _carves) {
-      std::vector<ConvexPolyhedron> next;
-      for (const auto& t : taken) for (auto& left : t.minus(c)) next.push_back(std::move(left));
-      taken = std::move(next);
-      if (taken.empty()) break;
-   }
-   std::erase_if(taken, [](const ConvexPolyhedron& p){return p.empty();});
-   if (taken.empty()) return false;
-   const size_t index = _carves.size();
-   _carves.push_back(piece);
-
-   // The surface so far, less what this carve takes away (it's the latest: a face it shares with an earlier carve is
-   // the earlier one's)...
-   std::vector<Piece> pieces;
-   std::vector<Polygon> left;
-   for (Piece& p : _pieces) {
-      left.clear();
-      subtractPolygon(p.polygon, piece, left, false);
-      for (Polygon& l : left) pieces.push_back({std::move(l), p.owner});
-   }
-   // ...and its own faces inside the solid and outside every other carve, facing into the hole (turned round). One on
-   // the solid's face is dropped: the solid's face there is either kept or carved away, and stands for both.
-   for (const Polygon& f : piece.faces()) {
-      Polygon inside(f.rbegin(), f.rend());
-      for (const Plane& p : _solid.planes()) {
-         inside = splitPolygon(inside, p).inside;
-         if (inside.empty()) break;
-      }
-      if (inside.empty()) continue;
-      std::vector<Polygon> outside{std::move(inside)};
-      for (size_t c = 0; c < index && !outside.empty(); c++) {
-         std::vector<Polygon> next;
-         for (const Polygon& o : outside) subtractPolygon(o, _carves[c], next, true);
-         outside = std::move(next);
-      }
-      for (Polygon& o : outside) pieces.push_back({std::move(o), index});
-   }
-   _pieces = std::move(pieces);
-   triangulatePieces();
-   return true;
+DestructibleSolid3D::DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, size_t maxCells)
+: _cells(std::move(cells))
+, _madeFaces(std::move(madeFaces))
+, _maxCells(maxCells)
+{
+   std::erase_if(_cells, [](const ConvexPolyhedron& c){return c.empty();});
+   update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void DestructibleSolid3D::triangulatePieces() {
-   _surface.clear();
+std::optional<CarveResult> DestructibleSolid3D::carve(const ConvexPolyhedron& piece) {
+   if (piece.empty()) return {};
+   CarveResult result;
+   std::vector<ConvexPolyhedron> cells, cut;
+   std::vector<uint32_t> was;
+   Aabb changed;
+   for (size_t i = 0; i < _cells.size(); i++) {
+      ConvexPolyhedron in = _cells[i].intersection(piece);
+      if (in.empty()) {
+         cells.push_back(_cells[i]);
+         was.push_back((uint32_t)i);
+         continue;
+      }
+      changed.add(_cells[i].bounds());
+      for (auto& left : _cells[i].minus(piece)) cut.push_back(std::move(left));
+      result.removed.push_back(std::move(in));
+   }
+   if (result.removed.empty()) return {};
+   for (auto& c : cut) {
+      cells.push_back(std::move(c));
+      was.push_back(NEW);
+   }
+   _cells = std::move(cells);
+   merge(was, changed);
+   // what's too small or thin to stand crumbles
+   std::vector<ConvexPolyhedron> standing;
+   std::vector<uint32_t> standingWas;
+   for (size_t i = 0; i < _cells.size(); i++) {
+      ConvexPolyhedron& c = _cells[i];
+      if (was[i] == NEW && (c.volume() < DEFAULT_MIN_VOLUME || c.thickness() < DEFAULT_MIN_THICKNESS)) {
+         result.crumbled.push_back(std::move(c));
+         continue;
+      }
+      standing.push_back(std::move(c));
+      standingWas.push_back(was[i]);
+   }
+   _cells = std::move(standing);
+   // broken into more than it can be: all of it
+   if (_cells.size() > _maxCells) {
+      result.collapsed = true;
+      for (auto& c : _cells) result.crumbled.push_back(std::move(c));
+      _cells.clear();
+      standingWas.clear();
+   }
+   update(standingWas, changed);
+   return result;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void DestructibleSolid3D::merge(std::vector<uint32_t>& was, Aabb& changed) {
+   // each new cell tried against every other near it; a pair convex together made one, which is new and tried in turn
+   std::vector<char> gone(_cells.size(), 0);
+   std::vector<size_t> work;
+   for (size_t i = 0; i < _cells.size(); i++) if (was[i] == NEW) work.push_back(i);
+   std::reverse(work.begin(), work.end()); //(taken from the back: the first new one first)
+   while (!work.empty()) {
+      const size_t i = work.back();
+      work.pop_back();
+      if (gone[i]) continue;
+      const Aabb near = _cells[i].bounds().grown(PLANE_EPSILON * 4);
+      for (size_t j = 0; j < _cells.size(); j++) {
+         if (j == i || gone[j] || !near.overlaps(_cells[j].bounds())) continue;
+         auto both = _cells[i].mergedWith(_cells[j]);
+         if (!both) continue;
+         gone[i] = gone[j] = 1;
+         changed.add(_cells[j].bounds());
+         _cells.push_back(std::move(*both));
+         was.push_back(NEW);
+         gone.push_back(0);
+         work.push_back(_cells.size() - 1);
+         break;
+      }
+   }
+   std::vector<ConvexPolyhedron> cells;
+   std::vector<uint32_t> keptWas;
+   for (size_t i = 0; i < _cells.size(); i++) {
+      if (gone[i]) continue;
+      cells.push_back(std::move(_cells[i]));
+      keptWas.push_back(was[i]);
+   }
+   _cells = std::move(cells);
+   was = std::move(keptWas);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<ConvexPolyhedron> DestructibleSolid3D::take(const std::vector<size_t>& cells) {
+   std::vector<ConvexPolyhedron> out;
+   std::vector<char> taken(_cells.size(), 0);
+   Aabb changed;
+   for (size_t i : cells) {
+      if (i >= _cells.size() || taken[i]) continue;
+      taken[i] = 1;
+      out.push_back(_cells[i]);
+      changed.add(_cells[i].bounds());
+   }
+   if (out.empty()) return out;
+   std::vector<ConvexPolyhedron> left;
+   std::vector<uint32_t> was;
+   for (size_t i = 0; i < _cells.size(); i++) {
+      if (taken[i]) continue;
+      left.push_back(std::move(_cells[i]));
+      was.push_back((uint32_t)i);
+   }
+   _cells = std::move(left);
+   update(was, changed);
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void DestructibleSolid3D::work(size_t i, std::vector<uint32_t>& neighbours, std::vector<SurfaceTriangle>& surface) const {
+   neighbours.clear();
+   surface.clear();
+   std::vector<Polygon> exposed, next;
    std::vector<Triangle> triangles;
-   for (const Piece& p : _pieces) {
-      triangles.clear();
-      triangulate(p.polygon, triangles);
-      for (const Triangle& t : triangles) _surface.push_back({t, p.owner != NONE});
+   const ConvexPolyhedron& cell = _cells[i];
+   const Aabb near = cell.bounds().grown(PLANE_EPSILON * 4);
+   std::vector<size_t> close; //(the cells near it, once)
+   for (size_t j = 0; j < _cells.size(); j++) if (j != i && near.overlaps(_cells[j].bounds())) close.push_back(j);
+   for (size_t f = 0; f < cell.faces().size(); f++) {
+      const Plane& plane = cell.planes()[f];
+      exposed.assign(1, cell.faces()[f]);
+      for (size_t j : close) {
+         const ConvexPolyhedron& other = _cells[j];
+         for (size_t g = 0; g < other.faces().size() && !exposed.empty(); g++) {
+            if (!backToBack(plane, other.planes()[g])) continue;
+            if (contactArea(other.faces()[g], other.planes()[g], cell.faces()[f], plane, PLANE_EPSILON * 2, 0.99999f) >= MIN_CONTACT_AREA) {
+               neighbours.push_back((uint32_t)j);
+            }
+            next.clear();
+            for (const Polygon& e : exposed) subtractCoplanar(e, other.faces()[g], other.planes()[g].normal, next);
+            std::swap(exposed, next);
+         }
+      }
+      const bool made = std::any_of(_madeFaces.begin(), _madeFaces.end(), [&](const Plane& m){return samePlane(m, plane);});
+      for (const Polygon& e : exposed) {
+         triangles.clear();
+         triangulate(e, triangles);
+         for (const Triangle& t : triangles) surface.push_back({t, !made});
+      }
    }
+   std::sort(neighbours.begin(), neighbours.end());
+   neighbours.erase(std::unique(neighbours.begin(), neighbours.end()), neighbours.end());
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void DestructibleSolid3D::update(const std::vector<uint32_t>& was, const Aabb& changed) {
+   _revision++;
+   const size_t n = _cells.size();
+   // which each was: what's kept of the old, moved to where they are now
+   size_t before = 0;
+   for (uint32_t w : was) if (w != NEW) before = std::max(before, (size_t)w + 1);
+   before = std::max(before, _neighbours.size());
+   std::vector<uint32_t> now(before, NEW);
+   for (size_t i = 0; i < n; i++) if (was[i] != NEW) now[was[i]] = (uint32_t)i;
+   const Aabb region = changed.grown(PLANE_EPSILON * 8);
+   std::vector<char> dirty(n);
+   for (size_t i = 0; i < n; i++) dirty[i] = was[i] == NEW || was[i] >= _neighbours.size() || _cells[i].bounds().overlaps(region);
+   std::vector<std::vector<uint32_t>> neighbours(n);
+   std::vector<std::vector<SurfaceTriangle>> surfaces(n);
+   for (size_t i = 0; i < n; i++) {
+      if (dirty[i]) continue;
+      for (uint32_t o : _neighbours[was[i]]) {
+         const uint32_t j = o < now.size() ? now[o] : NEW;
+         if (j != NEW && !dirty[j]) neighbours[i].push_back(j);
+      }
+      surfaces[i] = std::move(_cellSurface[was[i]]);
+   }
+   for (size_t i = 0; i < n; i++) {
+      if (!dirty[i]) continue;
+      work(i, neighbours[i], surfaces[i]);
+      for (uint32_t j : neighbours[i]) if (!dirty[j]) neighbours[j].push_back((uint32_t)i);
+   }
+   for (auto& list : neighbours) {
+      std::sort(list.begin(), list.end());
+      list.erase(std::unique(list.begin(), list.end()), list.end());
+   }
+   _neighbours = std::move(neighbours);
+   _cellSurface = std::move(surfaces);
+   _surface.clear();
+   for (const auto& s : _cellSurface) _surface.insert(_surface.end(), s.begin(), s.end());
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::vector<size_t>> DestructibleSolid3D::components() const {
+   std::vector<std::vector<size_t>> out;
+   std::vector<char> seen(_cells.size(), 0);
+   std::vector<size_t> stack;
+   for (size_t start = 0; start < _cells.size(); start++) {
+      if (seen[start]) continue;
+      out.emplace_back();
+      seen[start] = 1;
+      stack.assign(1, start);
+      while (!stack.empty()) {
+         const size_t c = stack.back();
+         stack.pop_back();
+         out.back().push_back(c);
+         for (uint32_t n : _neighbours[c]) if (!seen[n]) {seen[n] = 1; stack.push_back(n);}
+      }
+      std::sort(out.back().begin(), out.back().end());
+   }
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float DestructibleSolid3D::volume() const {
+   float v = 0;
+   for (const auto& c : _cells) v += c.volume();
+   return v;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+Aabb DestructibleSolid3D::bounds() const {
+   Aabb box;
+   for (const auto& c : _cells) box.add(c.bounds());
+   return box;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+DestructibleSolid3D DestructibleSolid3D::transformed(const Mat3& rotation, const V3& translation) const {
+   std::vector<ConvexPolyhedron> cells;
+   for (const auto& c : _cells) cells.push_back(c.transformed(rotation, translation));
+   std::vector<Plane> made;
+   for (const Plane& p : _madeFaces) {
+      const V3 n = rotation * p.normal;
+      made.push_back({n, p.offset + n.dot(translation)});
+   }
+   return DestructibleSolid3D(std::move(cells), std::move(made), _maxCells);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -123,19 +315,5 @@ std::vector<Triangle> DestructibleSolid3D::getTriangles() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool DestructibleSolid3D::contains(const V3& p) const {
-   if (!_solid.contains(p)) return false;
-   return std::none_of(_carves.begin(), _carves.end(), [&p](const ConvexPolyhedron& c){return c.contains(p);});
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-std::vector<ConvexPolyhedron> DestructibleSolid3D::removedBy(size_t carve) const {
-   if (carve >= _carves.size()) return {};
-   std::vector<ConvexPolyhedron> taken{_solid.intersection(_carves[carve])};
-   for (size_t c = 0; c < carve; c++) {
-      std::vector<ConvexPolyhedron> next;
-      for (const auto& t : taken) for (auto& left : t.minus(_carves[c])) next.push_back(std::move(left));
-      taken = std::move(next);
-   }
-   std::erase_if(taken, [](const ConvexPolyhedron& p){return p.empty();});
-   return taken;
+   return std::any_of(_cells.begin(), _cells.end(), [&p](const ConvexPolyhedron& c){return c.contains(p);});
 }

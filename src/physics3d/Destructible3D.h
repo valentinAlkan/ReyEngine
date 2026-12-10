@@ -1,6 +1,6 @@
 #pragma once
-// Solids that can be broken: a convex solid with convex pieces carved out of it, its surface worked out exactly (flat
-// faces, sharp edges) by cutting polygons with planes. Its triangles are what's collided with and what's drawn.
+// Solids that can be broken: convex cells, carved exactly (flat faces, sharp edges) by cutting polygons with planes. Their
+// surface's triangles are what's collided with and what's drawn.
 #include "Convex3D.h"
 
 namespace ReyEngine::Physics3D {
@@ -20,43 +20,72 @@ namespace ReyEngine::Physics3D {
    /// them or none is worth splitting (no bigger than minVolume): the bits a broken piece falls into.
    [[nodiscard]] std::vector<ConvexPolyhedron> fracture(std::vector<ConvexPolyhedron> pieces, uint64_t seed, size_t count, float minVolume);
 
-   /// A convex solid (a wall, a pillar) and what's been carved out of it, in the order it was. Its surface is the solid's
-   /// faces outside every carve, and the carves' faces inside the solid and outside every other carve (facing into the
-   /// hole). A piece that's been cut right off stays where it is: nothing works out what's still holding on.
+   /// what a carve did to a destructible solid
+   struct CarveResult {
+      std::vector<ConvexPolyhedron> removed;  //what it took out (the solid inside it)
+      std::vector<ConvexPolyhedron> crumbled; //what it left too small or thin to stand, and so crumbled away too
+      bool collapsed = false;                 //it was broken into more pieces than it can be: all of it crumbled
+   };
+
+   /// A solid that can be broken (a wall, a pillar, a fallen lump of either): convex cells, glued where they meet. A carve
+   /// cuts what it takes out of each cell it meets, exactly, and the cells it leaves are merged back wherever they're
+   /// convex together. Its surface is its cells' faces, but where one lies against another. Pieces it's broken into
+   /// are found by which cells touch (components), and can be taken away (to fall).
+   ///
+   /// A budget keeps it from going to dust: cells too small or thin to stand crumble away with what's carved, and if it's
+   /// broken into more cells than maxCells, all of it crumbles.
    class DestructibleSolid3D {
    public:
-      static constexpr size_t DEFAULT_MAX_CARVES = 64;
-      explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCarves = DEFAULT_MAX_CARVES);
-      /// Carve a convex piece out. False, and nothing changes, if it takes nothing away (it misses, or it's all in
-      /// holes already) or the solid's had as many carves as it can.
-      bool carve(const ConvexPolyhedron& piece);
-      [[nodiscard]] const ConvexPolyhedron& getSolid() const {return _solid;}
-      [[nodiscard]] const std::vector<ConvexPolyhedron>& getCarves() const {return _carves;}
-      [[nodiscard]] size_t getMaxCarves() const {return _maxCarves;}
-      [[nodiscard]] bool isFull() const {return _carves.size() >= _maxCarves;}
+      static constexpr size_t DEFAULT_MAX_CELLS = 256;
+      static constexpr float DEFAULT_MIN_VOLUME = 1.5e-4f;  //cubic metres (a cube about 5 cm on a side)
+      static constexpr float DEFAULT_MIN_THICKNESS = 0.012f; //metres
+      /// how much two faces must lie against each other for cells to hold together (square metres)
+      static constexpr float MIN_CONTACT_AREA = 1e-4f;
+
+      explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells = DEFAULT_MAX_CELLS);
+      /// From cells (as taken from another), and the planes of its faces as it was made (what isn't on one is broken).
+      DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, size_t maxCells = DEFAULT_MAX_CELLS);
+
+      /// Carve a convex piece out: what it did, or none if it took nothing (it missed, or only met holes).
+      std::optional<CarveResult> carve(const ConvexPolyhedron& piece);
+      /// Take cells away (to make something else of): they're gone from it, and given back, in the order asked for.
+      std::vector<ConvexPolyhedron> take(const std::vector<size_t>& cells);
+
+      [[nodiscard]] const std::vector<ConvexPolyhedron>& getCells() const {return _cells;}
+      /// the cells each cell's glued to (where their faces lie against each other), by index
+      [[nodiscard]] const std::vector<std::vector<uint32_t>>& getNeighbours() const {return _neighbours;}
+      /// the cells, in groups that hold together, each in order, the groups by their first
+      [[nodiscard]] std::vector<std::vector<size_t>> components() const;
+      [[nodiscard]] const std::vector<Plane>& getMadeFaces() const {return _madeFaces;}
+      [[nodiscard]] bool empty() const {return _cells.empty();}
+      [[nodiscard]] float volume() const;
+      [[nodiscard]] Aabb bounds() const;
+      /// moved (turned, then moved)
+      [[nodiscard]] DestructibleSolid3D transformed(const Mat3& rotation, const V3& translation) const;
+
       /// its surface now
       [[nodiscard]] const std::vector<SurfaceTriangle>& getSurface() const {return _surface;}
       /// its surface's triangles, as a collider takes them
       [[nodiscard]] std::vector<Triangle> getTriangles() const;
       /// how many times it's changed (so what's drawn of it can tell when to redo it)
-      [[nodiscard]] uint32_t getRevision() const {return (uint32_t)_carves.size();}
-      /// whether p is in what's left of the solid
+      [[nodiscard]] uint32_t getRevision() const {return _revision;}
+      /// whether p is in what's left of it
       [[nodiscard]] bool contains(const V3& p) const;
-      /// what a carve took away: the solid inside it and outside every carve before it, as convex pieces
-      [[nodiscard]] std::vector<ConvexPolyhedron> removedBy(size_t carve) const;
    private:
-      /// a convex piece of the surface: on the solid's face (owner NONE) or a carve's (its index)
-      struct Piece {
-         Polygon polygon;
-         size_t owner;
-      };
-      static constexpr size_t NONE = SIZE_MAX;
-      /// the surface's triangles, from its pieces
-      void triangulatePieces();
-      ConvexPolyhedron _solid;
-      std::vector<ConvexPolyhedron> _carves;
-      size_t _maxCarves;
-      std::vector<Piece> _pieces;
+      static constexpr uint32_t NEW = UINT32_MAX;
+      /// merge cells back together where they're convex together (new ones with any), keeping track of which they were
+      void merge(std::vector<uint32_t>& was, Aabb& changed);
+      /// Works out its surface and what touches what, after its cells changed: was says which cell each was before (NEW
+      /// for new ones), and only those in or touching the changed box are worked out again.
+      void update(const std::vector<uint32_t>& was, const Aabb& changed);
+      /// one cell's part of the surface (its faces not against another's) and the cells it's glued to
+      void work(size_t cell, std::vector<uint32_t>& neighbours, std::vector<SurfaceTriangle>& surface) const;
+      std::vector<ConvexPolyhedron> _cells;
+      std::vector<Plane> _madeFaces;
+      size_t _maxCells;
+      std::vector<std::vector<uint32_t>> _neighbours;
+      std::vector<std::vector<SurfaceTriangle>> _cellSurface;
       std::vector<SurfaceTriangle> _surface;
+      uint32_t _revision = 0;
    };
 }
