@@ -7,6 +7,8 @@
 #include "ScrollArea.h"
 #include "ColorPicker.h"
 #include "Tree.h"
+#include "ComboBox.h"
+#include "NativeTheme.h"
 #include "TestHarness.h"
 
 using namespace std;
@@ -162,11 +164,21 @@ static std::vector<std::pair<std::string, ColorRGBA*>> paletteColors(Theme& them
 
 int main(int argc, char** argv) {
    auto testOptions = TestHarness::parse(argc, argv);
+   //--native-theme: draw with the platform's own theme engine, where one was built (see NativeTheme.h)
+   bool nativeTheme = false;
+   for (int i = 1; i < argc; i++) if (strcmp(argv[i], "--native-theme") == 0) nativeTheme = true;
 
    constexpr float ROW_HEIGHT = 30;
 
    auto& window = Application::createWindowPrototype("UITest", 1920, 1080, {WindowFlags::RESIZE}, 60)->createWindow();
    auto root = window.getCanvas();
+   if (nativeTheme) {
+#ifdef REY_NATIVE_THEME_WIN32
+      root->setTheme(std::make_shared<NativeWindowsTheme>()); //before any children, which take their parent's theme
+#else
+      Logger::warn() << "--native-theme: no native theme is built for this platform; using the default" << endl;
+#endif
+   }
 
    auto mainHLayout = make_child<Layout>(root, "mainVLayout", Layout::LayoutDir::HORIZONTAL);
    mainHLayout->getTheme().layoutMargin = 8;
@@ -183,7 +195,7 @@ int main(int argc, char** argv) {
    fileMenu->push_back("this", "is", "some", "items");
 
    auto scrollArea = vlayoutl->make_child<ScrollArea>("scrollArea");
-   auto themeExplorer = scrollArea->make_child<ThemeExplorer>("themeExplorer");
+   auto themeExplorer = make_child<ThemeExplorer>(scrollArea, "themeExplorer"); //the free make_child puts it in the scrolled content
    auto colorPicker = vlayoutl->make_child<ColorPicker>("colorPicker");
 
 
@@ -194,10 +206,26 @@ int main(int argc, char** argv) {
    auto lineEdit = make_child<LineEdit>(lineEditHLayout, "lineedit", "LineEdit");
    auto checkbox = make_child<CheckBox>(lineEditHLayout, "checkbox", "Enabled");
    checkbox->setChecked(true);
+   auto comboHLayout = make_child<Layout>(vlayoutm1, "comboHLayout", Layout::LayoutDir::HORIZONTAL);
+   auto combobox = make_child<ComboBox<int>>(comboHLayout, "combobox");
+   combobox->addItems({"First item", "Second item", "Third item", "Fourth item"});
+   auto uncheckedBox = make_child<CheckBox>(comboHLayout, "uncheckedBox", "Unchecked");
+   auto disabledHLayout = make_child<Layout>(vlayoutm1, "disabledHLayout", Layout::LayoutDir::HORIZONTAL);
+   auto disabledButton = make_child<PushButton>(disabledHLayout, "disabledButton", "Disabled");
+   disabledButton->setEnabled(false);
+   auto disabledCombo = make_child<ComboBox<int>>(disabledHLayout, "disabledCombo");
+   disabledCombo->addItems({"Disabled"});
+   disabledCombo->setEnabled(false);
 
    for (auto& child : vlayoutm1->getChildren()){
       child->as<Widget>().value()->setMaxHeight(ROW_HEIGHT);
    }
+
+   //a scroll area with content too big both ways, for both scroll bars and their corner
+   auto bothWaysScroll = make_child<ScrollArea>(vlayoutm1, "bothWaysScroll");
+   bothWaysScroll->setMaxHeight(200);
+   auto bigButton = make_child<PushButton>(bothWaysScroll, "bigButton", "Content bigger than its scroll area");
+   bigButton->setRect(10, 10, 700, 400);
 
    //extra functionality for widgets
    auto cbLineEditDisabled = [lineEdit](const CheckBox::ButtonToggleEvent& e){

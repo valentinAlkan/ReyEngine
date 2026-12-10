@@ -148,6 +148,7 @@ namespace ReyEngine{
          return nullptr;
       }
       void render2D(RenderContext&) const override {
+         if (_renderThemeParts()) return;
          const auto& palette = getTheme().palette;
          const auto& metrics = getTheme().metrics;
          auto pill = [&](const Rect<float>& r, const ColorRGBA& color){
@@ -181,6 +182,26 @@ namespace ReyEngine{
       void _on_rect_changed() override {
          _compute_appearance();
       };
+      /// draws the bar from the theme's parts; false when the theme doesn't draw them
+      bool _renderThemeParts() const {
+         const auto& theme = getTheme();
+         bool vertical = sliderType == SliderType::VERTICAL;
+         auto mouse = getLocalMousePos();
+         Style::PartState bar;
+         bar.disabled = !getIsEnabled();
+         bar.ownerHot = isHovered() || _is_dragging;
+         auto partState = [&](const Rect<float>& r, bool pressed){
+            auto state = bar;
+            state.hot = isHovered() && r.contains(mouse);
+            state.pressed = pressed;
+            return state;
+         };
+         if (!theme.drawPart(vertical ? Style::Part::ScrollTrackV : Style::Part::ScrollTrackH, bar, _track)) return false;
+         theme.drawPart(vertical ? Style::Part::ScrollArrowUp : Style::Part::ScrollArrowLeft, partState(_btnNudge0, _cursorInNudge0), _btnNudge0);
+         theme.drawPart(vertical ? Style::Part::ScrollArrowDown : Style::Part::ScrollArrowRight, partState(_btnNudge1, _cursorInNudge1), _btnNudge1);
+         theme.drawPart(vertical ? Style::Part::ScrollThumbV : Style::Part::ScrollThumbH, partState(_grabber, _is_dragging), _grabber);
+         return true;
+      }
       void _process(float dt) override {}
    private:
       template <typename EventType>
@@ -211,7 +232,7 @@ namespace ReyEngine{
                if (_visibleAmount > 0 && totalRange > 0) {
                   double ratio = _visibleAmount / (totalRange + _visibleAmount);
                   float calculatedHeight = static_cast<float>(_track.height * ratio);
-                  _grabber.height = std::max(_minGrabberSize, calculatedHeight);
+                  _grabber.height = std::max(_minGrabberSize(), calculatedHeight);
                } else {
                   _grabber.height = _track.height / 10; // default behavior
                }
@@ -232,7 +253,7 @@ namespace ReyEngine{
                if (_visibleAmount > 0 && totalRange > 0) {
                   const double ratio = _visibleAmount / (totalRange + _visibleAmount);
                   float calculatedWidth = static_cast<float>(_track.width * ratio);
-                  _grabber.width = std::max(_minGrabberSize, calculatedWidth);
+                  _grabber.width = std::max(_minGrabberSize(), calculatedWidth);
                } else {
                   _grabber.width = _track.width / 10; // default behavior
                }
@@ -248,7 +269,7 @@ namespace ReyEngine{
       float minSliderValue = 0;
       float maxSlidervalue = 100;
       double _visibleAmount = 0; // 0 means use default (fixed size grabber)
-      float _minGrabberSize = 20.0f; // minimum grabber size in pixels
+      float _minGrabberSize() const {return theme ? getTheme().metrics.minThumbSize : 20.0f;}
       SliderType sliderType;
       bool _cursorInGrabber = false;
       bool _cursorInNudge0 = false;

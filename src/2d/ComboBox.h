@@ -125,18 +125,26 @@ namespace ReyEngine {
       void render2D(RenderContext&) const override{
          const auto& palette = theme->palette;
          const auto& metrics = theme->metrics;
-         //draw the background
-         theme->drawBox(getSizeRect(), getIsEnabled() ? palette.field : palette.disabledFill, palette.border);
-         if (_isOpen) theme->drawFocusRing(getSizeRect());
-         else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
-
-         //draw the drop arrow: a chevron in the handle
          auto dropRect = getSizeRect().splitAtHPos(getWidth()-DROP_HANDLE_WIDTH).second;
-         auto center = dropRect.center();
-         float s = 4;
-         float d = _menuDir == MenuDir::UP ? -2 : 2; //which way the point faces
-         drawLine({{center.x - s, center.y - d}, {center.x, center.y + d}}, 1.5, palette.textMuted);
-         drawLine({{center.x, center.y + d}, {center.x + s, center.y - d}}, 1.5, palette.textMuted);
+         Style::PartState state;
+         state.disabled = !getIsEnabled();
+         state.hot = isHovered();
+         state.pressed = _isOpen;
+         if (theme->drawPart(Style::Part::ComboField, state, getSizeRect())) {
+            theme->drawPart(Style::Part::ComboDropButton, state, dropRect);
+         } else {
+            //draw the background
+            theme->drawBox(getSizeRect(), getIsEnabled() ? palette.field : palette.disabledFill, palette.border);
+            if (_isOpen) theme->drawFocusRing(getSizeRect());
+            else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
+
+            //draw the drop arrow: a chevron in the handle
+            auto center = dropRect.center();
+            float s = 4;
+            float d = _menuDir == MenuDir::UP ? -2 : 2; //which way the point faces
+            drawLine({{center.x - s, center.y - d}, {center.x, center.y + d}}, 1.5, palette.textMuted);
+            drawLine({{center.x, center.y + d}, {center.x + s, center.y - d}}, 1.5, palette.textMuted);
+         }
 
          auto& font = theme->font;
 

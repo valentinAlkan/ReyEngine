@@ -1,0 +1,24 @@
+#pragma once
+#include "Theme.h"
+
+// Themes that draw widgets with the platform's own theme engine, so they look the way the system draws its own
+// controls. Each exists only where it is built: test for its macro before naming it.
+//    REY_NATIVE_THEME_WIN32 - NativeWindowsTheme (UxTheme), when REY_ENABLE_NATIVE_THEME is on and building for Windows
+
+#ifdef REY_NATIVE_THEME_WIN32
+namespace ReyEngine {
+   /// Draws parts with UxTheme, and takes its palette, font and scroll bar sizes from the system's settings.
+   /// Parts are painted once per state and size, then drawn as textures.
+   class NativeWindowsTheme : public Theme {
+   public:
+      NativeWindowsTheme(const std::string& instanceName = "NativeWindowsTheme");
+      bool drawPart(Style::Part, const Style::PartState&, const Rect<float>&) const override;
+   protected:
+      std::shared_ptr<Theme> _clone() const override {return std::shared_ptr<Theme>(new NativeWindowsTheme(*this));}
+      NativeWindowsTheme(const NativeWindowsTheme&) = default;
+   private:
+      struct Cache;
+      std::shared_ptr<Cache> _cache; //shared with copies: the parts look the same in all of them
+   };
+}
+#endif

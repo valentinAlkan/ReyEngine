@@ -78,6 +78,16 @@ void Button::click() {
 /////////////////////////////////////////////////////////////////////////////////////////
 void Button::_render2D() const {
    const auto& palette = theme->palette;
+   auto rect = getSizeRect();
+   Style::PartState state;
+   state.disabled = !getIsEnabled();
+   state.hot = isHovered();
+   state.pressed = _drawState != DrawState::UP; //toggled on shows as held down
+   state.focused = isFocused();
+   if (theme->drawPart(Style::Part::PushButton, state, rect)) {
+      drawTextCentered(text, rect.center(), *theme->font, state.disabled ? palette.textDisabled : palette.text, theme->font->size, theme->font->spacing);
+      return;
+   }
    ColorRGBA fill = palette.control;
    ColorRGBA border = palette.border;
    ColorRGBA textColor = palette.text;
@@ -96,7 +106,6 @@ void Button::_render2D() const {
       fill = palette.controlHover;
       border = palette.borderStrong;
    }
-   auto rect = getSizeRect();
    theme->drawBox(rect, fill, border);
    if (isFocused()) theme->drawFocusRing(rect);
    drawTextCentered(text, rect.center(), *theme->font, textColor, theme->font->size, theme->font->spacing);
@@ -134,7 +143,15 @@ void PushButton::_on_up_publish(bool mouseEscaped) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void CheckBox::render2D(RenderContext&) const {
    const auto& palette = theme->palette;
-   if (!getIsEnabled()) {
+   Style::PartState state;
+   state.disabled = !getIsEnabled();
+   state.hot = isHovered();
+   state.checked = getDown();
+   state.focused = isFocused();
+   bool themeDrewBox = theme->drawPart(Style::Part::CheckBox, state, _box); //with its focus, if it shows any
+   if (themeDrewBox) {
+      //nothing more to draw for the box
+   } else if (!getIsEnabled()) {
       theme->drawBox(_box, palette.disabledFill, palette.border, 3);
    } else if (getDown()) {
       theme->drawBox(_box, isHovered() ? palette.accentHover : palette.accent, palette.accentHover, 3);
@@ -145,7 +162,7 @@ void CheckBox::render2D(RenderContext&) const {
    } else {
       theme->drawBox(_box, palette.field, isHovered() ? palette.accent : palette.borderStrong, 3);
    }
-   if (isFocused()) theme->drawFocusRing(_box.embiggen(3), 5);
+   if (!themeDrewBox && isFocused()) theme->drawFocusRing(_box.embiggen(3), 5);
    drawText(text, _textRect.pos(), theme->font, getIsEnabled() ? palette.text : palette.textDisabled, theme->font->size, theme->font->spacing);
 }
 

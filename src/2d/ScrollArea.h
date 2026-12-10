@@ -96,7 +96,6 @@ namespace ReyEngine {
 
    private:
       void applyOffset(); //push the model's offset onto the content node's position
-      static constexpr float sliderSize = 20;
       //refreshScroll resizes and repositions its own children, and those changes come back
       //to us as child-rect notifications. Without this it would recurse forever.
       bool _refreshing = false;

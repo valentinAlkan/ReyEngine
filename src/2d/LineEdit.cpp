@@ -7,7 +7,12 @@ using namespace ReyEngine;
 void LineEdit::render2D(RenderContext&) const {
    const auto& palette = theme->palette;
    bool disabled = !getIsEnabled();
-   theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
+   Style::PartState state;
+   state.disabled = disabled;
+   state.hot = isHovered();
+   state.focused = _edit.isEditing();
+   bool themeDrewField = theme->drawPart(Style::Part::TextField, state, getSizeRect()); //edge and focus included
+   if (!themeDrewField) theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
    //the text stays inside the outline
    std::optional<ScopeScissor> scissor;
    scissor.emplace(getGlobalTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
@@ -49,8 +54,10 @@ void LineEdit::render2D(RenderContext&) const {
    }
    scissor.reset();
    if (disabled) return;
-   if (_edit.isEditing()) theme->drawFocusRing(getSizeRect());
-   else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
+   if (!themeDrewField) {
+      if (_edit.isEditing()) theme->drawFocusRing(getSizeRect());
+      else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
+   }
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////

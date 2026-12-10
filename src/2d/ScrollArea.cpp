@@ -26,7 +26,14 @@ void Internal::ScrollAreaContent::_on_child_added_to_tree(TypeNode*) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void ScrollArea::render2D(RenderContext&) const {
    //the old Canvas-based implementation got this from ClearBackground on its render target
-   getTheme().drawBox(getSizeRect(), getTheme().palette.surface, getTheme().palette.border, 6);
+   const auto& theme = getTheme();
+   if (!theme.drawPart(Style::Part::Frame, {.hot = isHovered()}, getSizeRect())) {
+      theme.drawBox(getSizeRect(), theme.palette.surface, theme.palette.border, 6);
+   }
+   //the corner between the two scroll bars, which neither covers
+   if (_vslider && _vslider->getVisible() && _hslider && _hslider->getVisible()) {
+      drawRectangle({_vslider->getRect().x, _hslider->getRect().y, _vslider->getWidth(), _hslider->getHeight()}, theme.palette.surface);
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -140,7 +147,9 @@ void ScrollArea::refreshScroll() {
    if (!_content) return;     //_init hasn't run yet
    _refreshing = true;
 
-   const auto ourSize = getSize();
+   //everything sits inside the theme's frame
+   const float inset = getTheme().metrics.frameWidth;
+   const Size<R_FLOAT> ourSize = {std::max<R_FLOAT>(0, getWidth() - inset * 2), std::max<R_FLOAT>(0, getHeight() - inset * 2)};
 
    //How far the content reaches. getChildBoundingBox() already unions the content node's
    //own size rect with its children, so this is never smaller than the viewport.
@@ -150,6 +159,7 @@ void ScrollArea::refreshScroll() {
 
    //Resolves both axes together: a bar on one axis eats into the other's viewport, which
    //can be exactly what makes the other bar necessary.
+   const float sliderSize = getTheme().metrics.scrollbarWidth;
    _scroll.layout(contentSize, ourSize, sliderSize);
 
    //the model sets bar visibility from need; the hide flags override it
@@ -157,12 +167,14 @@ void ScrollArea::refreshScroll() {
    if (_hslider) _hslider->setVisible(!_hideHSlider && _scroll.needsHBar());
 
    const auto viewportSize = getViewportSize();
-   if (_viewport) _viewport->setRect({{0, 0}, viewportSize});
+   if (_viewport) _viewport->setRect({{inset, inset}, viewportSize});
    //content matches the viewport so anchored/FILL children fill the visible area
    if (_content->getSize() != viewportSize) _content->setSize(viewportSize);
 
-   if (_vslider) _vslider->setRect({ourSize.x - sliderSize, 0, sliderSize, ourSize.y});
-   if (_hslider) _hslider->setRect({0, ourSize.y - sliderSize, ourSize.x - sliderSize, sliderSize});
+   //with both bars showing, neither takes the corner between them
+   const bool bothBars = _vslider && _vslider->getVisible() && _hslider && _hslider->getVisible();
+   if (_vslider) _vslider->setRect({inset + ourSize.x - sliderSize, inset, sliderSize, ourSize.y - (bothBars ? sliderSize : 0)});
+   if (_hslider) _hslider->setRect({inset, inset + ourSize.y - sliderSize, ourSize.x - (bothBars ? sliderSize : 0), sliderSize});
 
    _refreshing = false;
    applyOffset();

@@ -10,6 +10,7 @@ option(REY_ENABLE_YAML "Enable YAML support" OFF)
 option(REY_ENABLE_LUA "Enable LUA support" OFF)
 option(REY_ENABLE_TIMESPEC_OPERATORS "Enable timespec operators" ON)
 option(REY_ENABLE_TESTS "Enable engine tests" OFF)
+option(REY_ENABLE_NATIVE_THEME "Build the themes that draw widgets with the OS's own theme engine (Windows: UxTheme)" ON)
 
 
 # Disable third-party install generation to avoid collision with custom install targets
@@ -237,6 +238,12 @@ endif (UNIX)
 if (WIN32)
     target_link_libraries(ReyEngine2D ws2_32) #TestServer's sockets
 endif (WIN32)
+# native themes: only the platform being built for compiles its own (see src/meta/NativeTheme.h)
+if (REY_ENABLE_NATIVE_THEME AND WIN32)
+    target_sources(ReyEngine2D PRIVATE src/meta/NativeTheme.cpp src/meta/NativeThemeWin32Paint.cpp)
+    target_link_libraries(ReyEngine2D uxtheme gdi32)
+    target_compile_definitions(ReyEngine2D PUBLIC REY_NATIVE_THEME_WIN32)
+endif()
 
 ##### TILE EDITOR
 #add_executable(TileEditor

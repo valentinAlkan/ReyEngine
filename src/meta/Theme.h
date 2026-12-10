@@ -1,6 +1,7 @@
 #pragma once
 #include "ReyEngine.h"
 #include "Platform.h"
+#include "ThemeParts.h"
 
 namespace ReyEngine {
    namespace Style{
@@ -73,6 +74,9 @@ namespace ReyEngine {
          float rowHeight = 24;   //rows in trees, menus and lists
          float fontSize = 16;
          int segments = 8;       //per rounded corner
+         float scrollbarWidth = 20;
+         float minThumbSize = 20; //the shortest a scroll bar's thumb gets
+         float frameWidth = 0;    //the edge a scroll area keeps its content and scroll bars inside
       };
 
       template <typename T>
@@ -138,6 +142,7 @@ namespace ReyEngine {
       {
          font = makeDefaultFont();
       }
+      virtual ~Theme() = default;
 
       Style::Palette palette;
       Style::Metrics metrics;
@@ -152,10 +157,15 @@ namespace ReyEngine {
          font->size = size;
       }
       std::shared_ptr<Theme> copy(const std::string& newThemeName){
-         auto newTheme = std::shared_ptr<Theme>(new Theme(*this));
+         auto newTheme = _clone();
          newTheme->name = newThemeName;
          return newTheme;
       }
+
+      /// Draws one whole part of a widget (see ThemeParts.h) the way this theme wants it, and says whether it did.
+      /// This theme draws none: widgets draw their own from the palette and metrics. The native themes draw them
+      /// with the platform's own theme engine.
+      virtual bool drawPart(Style::Part, const Style::PartState&, const Rect<float>&) const {return false;}
 
       /// raylib's roundness (a fraction of the shorter side) that gives the rect corners of the given radius
       [[nodiscard]] static float roundness(const Rect<float>& r, float radius){
@@ -203,6 +213,8 @@ namespace ReyEngine {
          return retval;
       }
    protected:
+      /// a copy of the same kind of theme: copy() renames it
+      virtual std::shared_ptr<Theme> _clone() const {return std::shared_ptr<Theme>(new Theme(*this));}
       Theme(const Theme&) = default;
       Theme& operator=(const Theme&) = default;
    };
