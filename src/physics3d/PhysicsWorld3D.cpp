@@ -5,8 +5,8 @@ using namespace ReyEngine;
 using namespace ReyEngine::Physics3D;
 
 /////////////////////////////////////////////////////////////////////////////////////////
-ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag) {
-   const ColliderId id = _nextId++;
+ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag, ColliderId id) {
+   if (id == NO_COLLIDER) id = _nextId++;
    const auto colliderIndex = (uint32_t)_colliders.size();
    _colliders.push_back({id, layers, tag, (uint32_t)_triangles.size(), (uint32_t)triangles.size()});
    for (auto& t : triangles) {
@@ -36,6 +36,17 @@ ColliderId PhysicsWorld3D::addStaticBox(const V3& center, const V3& halfExtents,
       t = {place(t.a), place(t.b), place(t.c)};
    }
    return add({triangles.begin(), triangles.end()}, layers, tag);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::replaceStaticMesh(ColliderId id, std::vector<Triangle> triangles) {
+   auto it = std::find_if(_colliders.begin(), _colliders.end(), [id](const Collider& c){return c.id == id;});
+   if (it == _colliders.end()) return false;
+   const uint32_t layers = it->layers;
+   const uint64_t tag = it->tag;
+   remove(id);
+   add(std::move(triangles), layers, tag, id); //(last now, in the world's order)
+   return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -48,6 +48,9 @@ namespace ReyEngine::Physics3D {
       ColliderId addStaticBox(const Aabb& box, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
       /// a box turned by rotation's axes (three unit vectors, its local x, y and z, in world space) about its center
       ColliderId addStaticBox(const V3& center, const V3& halfExtents, const std::array<V3, 3>& axes, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
+      /// Give a static collider other triangles (a destructible's, once it's been carved), keeping its id, layers and
+      /// tag; false if there's no such static collider. The tree's rebuilt at the next query, as for adding one.
+      bool replaceStaticMesh(ColliderId id, std::vector<Triangle> triangles);
       /// a shape, moved with moveShape; met by raycasts only (see above)
       ColliderId addShape(const Capsule& capsule, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
       ColliderId addShape(const Obb& box, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
@@ -79,7 +82,7 @@ namespace ReyEngine::Physics3D {
       };
       struct TriangleOwner {uint32_t collider;}; //index into _colliders
       void rebuildIfNeeded() const;
-      ColliderId add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag);
+      ColliderId add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag, ColliderId id = NO_COLLIDER);
       const Collider& ownerOf(uint32_t triangle) const {return _colliders[_owners[triangle].collider];}
 
       struct Shape {
