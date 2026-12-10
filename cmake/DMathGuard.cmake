@@ -1,0 +1,33 @@
+# Fails if a simulation's code calls the C library's maths (std::sin and the rest), which differs between platforms,
+# instead of DMath (see src/dmath/DMath.h). Run with -DFILES=<file|file|...> -DSTAMP=<file to touch when it passes>, as
+# rey_dmath_guard (in ReyEngine's CMakeLists.txt) does. A line with "dmath-ok" on it is let through, for the rare call
+# that doesn't affect the simulation. From fob's cmake/DMathGuard.cmake.
+string(REPLACE "|" ";" files "${FILES}")
+set(names "sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|exp|exp2|expm1|log|log2|log10|log1p|pow|hypot|cbrt|erf|erfc|tgamma|lgamma")
+set(pattern "(std::(${names})f?[ \t]*\\(|(^|[^A-Za-z0-9_:.])(${names})f[ \t]*\\()")
+set(found "")
+foreach(file IN LISTS files)
+    file(READ "${file}" text)
+    # a line at a time, by position: the text's own semicolons would split a CMake list
+    set(line 1)
+    while(NOT text STREQUAL "")
+        string(FIND "${text}" "\n" end)
+        if(end EQUAL -1)
+            set(current "${text}")
+            set(text "")
+        else()
+            string(SUBSTRING "${text}" 0 ${end} current)
+            math(EXPR start "${end} + 1")
+            string(SUBSTRING "${text}" ${start} -1 text)
+        endif()
+        if(current MATCHES "${pattern}" AND NOT current MATCHES "dmath-ok")
+            string(STRIP "${current}" shown)
+            string(APPEND found "\n  ${file}:${line}: ${shown}")
+        endif()
+        math(EXPR line "${line} + 1")
+    endwhile()
+endforeach()
+if(NOT found STREQUAL "")
+    message(FATAL_ERROR "This simulation code uses the C library's maths, which differs from platform to platform: use ReyEngine::DMath (src/dmath/DMath.h) instead, or mark the line dmath-ok if it doesn't affect the simulation.${found}")
+endif()
+file(TOUCH "${STAMP}")

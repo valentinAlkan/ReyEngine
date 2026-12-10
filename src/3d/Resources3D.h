@@ -33,6 +33,9 @@ namespace ReyEngine {
       /// Uploads the vertices to the GPU: main thread only, once a window exists. The CPU copy is let go unless keepCpuCopy,
       /// but the bounding box is kept either way. Without the CPU copy the mesh can only be picked against its bounding box.
       static std::shared_ptr<ReyMesh> upload(const MeshData& data, bool keepCpuCopy = false);
+      /// takes ownership of a mesh already uploaded (with UploadMesh), without its CPU copy: its bounds can't be worked
+      /// out from it, so they're given
+      static std::shared_ptr<ReyMesh> adopt(const Mesh& uploaded, const Box<float>& bounds){return std::shared_ptr<ReyMesh>(new ReyMesh(uploaded, bounds));}
       ReyMesh(const ReyMesh&) = delete;
       ReyMesh& operator=(const ReyMesh&) = delete;
       ~ReyMesh();

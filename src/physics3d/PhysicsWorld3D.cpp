@@ -1,0 +1,182 @@
+#include "PhysicsWorld3D.h"
+#include <algorithm>
+
+using namespace ReyEngine;
+using namespace ReyEngine::Physics3D;
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag) {
+   const ColliderId id = _nextId++;
+   const auto colliderIndex = (uint32_t)_colliders.size();
+   _colliders.push_back({id, layers, tag, (uint32_t)_triangles.size(), (uint32_t)triangles.size()});
+   for (auto& t : triangles) {
+      _triangles.push_back(t);
+      _owners.push_back({colliderIndex});
+   }
+   _dirty = true;
+   return id;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::addStaticMesh(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag) {
+   return add(std::move(triangles), layers, tag);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::addStaticBox(const Aabb& box, uint32_t layers, uint64_t tag) {
+   auto triangles = boxTriangles(box.lo, box.hi);
+   return add({triangles.begin(), triangles.end()}, layers, tag);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::addStaticBox(const V3& center, const V3& halfExtents, const std::array<V3, 3>& axes, uint32_t layers, uint64_t tag) {
+   auto triangles = boxTriangles(-halfExtents, halfExtents);
+   auto place = [&](const V3& local){return center + axes[0] * local.x + axes[1] * local.y + axes[2] * local.z;};
+   for (auto& t : triangles) {
+      t = {place(t.a), place(t.b), place(t.c)};
+   }
+   return add({triangles.begin(), triangles.end()}, layers, tag);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   Aabb boundsOf(const std::variant<Capsule, Obb>& geometry) {
+      return std::visit([](const auto& g){return g.bounds();}, geometry);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::addShape(std::variant<Capsule, Obb> geometry, uint32_t layers, uint64_t tag) {
+   const ColliderId id = _nextId++;
+   const Aabb bounds = boundsOf(geometry);
+   _shapes.push_back({id, layers, tag, std::move(geometry), bounds});
+   return id;
+}
+ColliderId PhysicsWorld3D::addShape(const Capsule& capsule, uint32_t layers, uint64_t tag) {return addShape(std::variant<Capsule, Obb>(capsule), layers, tag);}
+ColliderId PhysicsWorld3D::addShape(const Obb& box, uint32_t layers, uint64_t tag) {return addShape(std::variant<Capsule, Obb>(box), layers, tag);}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::moveShape(ColliderId id, std::variant<Capsule, Obb> geometry) {
+   auto it = std::find_if(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;});
+   if (it == _shapes.end()) return false;
+   it->bounds = boundsOf(geometry);
+   it->geometry = std::move(geometry);
+   return true;
+}
+bool PhysicsWorld3D::moveShape(ColliderId id, const Capsule& capsule) {return moveShape(id, std::variant<Capsule, Obb>(capsule));}
+bool PhysicsWorld3D::moveShape(ColliderId id, const Obb& box) {return moveShape(id, std::variant<Capsule, Obb>(box));}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::remove(ColliderId id) {
+   if (auto shape = std::find_if(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;}); shape != _shapes.end()) {
+      _shapes.erase(shape);
+      return true;
+   }
+   auto it = std::find_if(_colliders.begin(), _colliders.end(), [id](const Collider& c){return c.id == id;});
+   if (it == _colliders.end()) return false;
+   const uint32_t first = it->firstTriangle, count = it->triangleCount;
+   _triangles.erase(_triangles.begin() + first, _triangles.begin() + first + count);
+   _owners.erase(_owners.begin() + first, _owners.begin() + first + count);
+   const auto removedIndex = (uint32_t)(it - _colliders.begin());
+   _colliders.erase(it);
+   // those after it move down, triangles and all
+   for (size_t i = removedIndex; i < _colliders.size(); i++) _colliders[i].firstTriangle -= count;
+   for (auto& owner : _owners) if (owner.collider > removedIndex) owner.collider--;
+   _dirty = true;
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::clear() {
+   _colliders.clear();
+   _shapes.clear();
+   _triangles.clear();
+   _owners.clear();
+   _tree.clear();
+   _dirty = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::contains(ColliderId id) const {
+   return std::any_of(_colliders.begin(), _colliders.end(), [id](const Collider& c){return c.id == id;})
+       || std::any_of(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+Aabb PhysicsWorld3D::bounds() const {
+   rebuildIfNeeded();
+   return _tree.bounds();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::rebuildIfNeeded() const {
+   if (!_dirty) return;
+   std::vector<Aabb> boxes(_triangles.size());
+   for (size_t i = 0; i < _triangles.size(); i++) boxes[i] = _triangles[i].bounds();
+   _tree.build(boxes);
+   _dirty = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direction, float maxDistance, uint32_t mask) const {
+   rebuildIfNeeded();
+   uint32_t hitTriangle = 0;
+   std::optional<float> best;
+   auto nearest = _tree.raycast(origin, direction, maxDistance, [&](uint32_t triangle, float maxT) -> std::optional<float> {
+      if (!(ownerOf(triangle).layers & mask)) return {};
+      auto t = rayTriangle(origin, direction, _triangles[triangle], maxT);
+      // the same distance as one already hit (an edge two triangles share): keep the first in the world's order
+      if (t && (!best || *t < *best || (*t == *best && triangle < hitTriangle))) {
+         best = t;
+         hitTriangle = triangle;
+      }
+      return t;
+   });
+   std::optional<RayHit> hit;
+   if (nearest) {
+      const Triangle& t = _triangles[hitTriangle];
+      V3 normal = t.normal();
+      if (normal.dot(direction) > 0) normal = -normal;
+      const Collider& owner = ownerOf(hitTriangle);
+      hit = RayHit{*nearest, origin + direction * *nearest, normal, owner.id, owner.tag, hitTriangle};
+   }
+   // then the shapes, nearer than that: one by one, in the order they were added (the first wins a tie)
+   float reach = hit ? hit->distance : maxDistance;
+   for (const Shape& shape : _shapes) {
+      if (!(shape.layers & mask) || !shape.bounds.rayRange(origin, direction, reach)) continue;
+      auto met = std::visit([&](const auto& g){
+         if constexpr (std::is_same_v<std::decay_t<decltype(g)>, Capsule>) return rayCapsule(origin, direction, g, reach);
+         else return rayObb(origin, direction, g, reach);
+      }, shape.geometry);
+      if (!met || (hit && met->t >= reach)) continue;
+      reach = met->t;
+      hit = RayHit{met->t, origin + direction * met->t, met->normal, shape.id, shape.tag, NO_TRIANGLE};
+   }
+   return hit;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<WorldContact> PhysicsWorld3D::contacts(const Capsule& capsule, uint32_t mask) const {
+   rebuildIfNeeded();
+   std::vector<uint32_t> near;
+   _tree.query(capsule.bounds(), [&near](uint32_t triangle){near.push_back(triangle);});
+   std::sort(near.begin(), near.end()); //in the world's order, whatever order the tree found them in
+   std::vector<WorldContact> found;
+   for (uint32_t triangle : near) {
+      const Collider& owner = ownerOf(triangle);
+      if (!(owner.layers & mask)) continue;
+      if (auto contact = capsuleTriangleContact(capsule, _triangles[triangle])) {
+         WorldContact c;
+         static_cast<Contact&>(c) = *contact;
+         c.collider = owner.id;
+         c.tag = owner.tag;
+         found.push_back(c);
+      }
+   }
+   return found;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::overlaps(const Capsule& capsule, uint32_t mask) const {
+   return !contacts(capsule, mask).empty();
+}

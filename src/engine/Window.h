@@ -6,6 +6,7 @@
 #include "WeakUnits.h"
 #include "WindowPrototype.h"
 #include "Canvas.h"
+#include "FixedStep.h"
 
 namespace ReyEngine{
    namespace Internal::Tree { struct Windowable;}
@@ -59,6 +60,9 @@ namespace ReyEngine{
          double input = 0, update = 0, draw = 0, present = 0, total = 0;
       };
       [[nodiscard]] const FrameTimes& getFrameTimes() const {return _frameTimes;}
+      /// physics steps a second (see Processable::_physics_process). 120 unless set.
+      void setPhysicsRate(int stepsPerSecond){_physicsClock.setRate(stepsPerSecond);}
+      [[nodiscard]] const FixedStep& getPhysicsClock() const {return _physicsClock;}
    protected:
       Window(const std::string& title, int width, int height, const std::vector<WindowFlags>& flags, int targetFPS = 0);
       void initialize(std::optional<std::unique_ptr<TypeNode>> root);
@@ -82,6 +86,7 @@ namespace ReyEngine{
       std::unique_ptr<TestServer> _testServer;
       std::unique_ptr<Replay> _replay;
       FrameTimes _frameTimes;
+      FixedStep _physicsClock;
 
       /////////////////////
       /////////////////////

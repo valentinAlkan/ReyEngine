@@ -267,6 +267,13 @@ void Window::exec(){
 
       //process logic
       auto updateStart = FrameClock::now();
+      //physics first, in fixed steps: as many as this frame's time makes (see FixedStep)
+      {
+         const int steps = _physicsClock.advance(getFrameDelta());
+         Internal::physicsStep = (float)_physicsClock.getStep();
+         for (int i = 0; i < steps; i++) ProcessList<Tree::Processable::PhysicsProcessor>::processAll(Internal::physicsStep);
+         Internal::physicsInterpolation = (float)_physicsClock.fraction();
+      }
       ProcessList<Tree::Processable>::processAll(getFrameDelta());
       //process easings (see Easable::processFrame)
       Easable::processFrame(getFrameDelta());
@@ -313,6 +320,7 @@ void Window::exec(){
    auto lock = Application::getLock();
    _isClosing = true;
    ProcessList<Tree::Processable>::clear();
+   ProcessList<Tree::Processable::PhysicsProcessor>::clear();
    ProcessList<Easing>::clear();
    if (IsAudioDeviceReady()) CloseAudioDevice();
    if (Application::windowCount() == 1){

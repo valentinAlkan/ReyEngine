@@ -76,6 +76,54 @@ void main() {
 }
 )";
 
+   // Skinning: each vertex moved by up to four bones' matrices (model from bind), by its weights, before the above.
+   constexpr char SKINNED_VS[] = R"(
+#version 330
+#define MAX_BONES 128
+in vec3 vertexPosition;
+in vec3 vertexNormal;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+in vec4 vertexBoneIds;
+in vec4 vertexBoneWeights;
+uniform mat4 boneMatrices[MAX_BONES];
+uniform mat4 mvp;
+uniform mat4 matModel;
+uniform mat4 matNormal;
+out vec3 fragPosition;
+out vec3 fragNormal;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+void main() {
+    mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
+              + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
+              + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
+              + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
+    vec4 position = skin * vec4(vertexPosition, 1.0);
+    vec3 normal = mat3(skin) * vertexNormal;
+    fragPosition = vec3(matModel * position);
+    fragNormal = normalize(vec3(matNormal * vec4(normal, 0.0)));
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    gl_Position = mvp * position;
+}
+)";
+
+   // unlit, as raylib's default shader: for skinned meshes when there are no lights
+   constexpr char FLAT_FS[] = R"(
+#version 330
+in vec3 fragPosition;
+in vec3 fragNormal;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+out vec4 finalColor;
+void main() {
+    finalColor = texture(texture0, fragTexCoord) * colDiffuse * fragColor;
+}
+)";
+
    Vec3<float> colorToVec3(const ColorRGBA& c, float scale = 1.0f) {
       return {c.r / 255.0f * scale, c.g / 255.0f * scale, c.b / 255.0f * scale};
    }
@@ -83,17 +131,26 @@ void main() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas3D::loadGpuResources() {
-   _lightShader = ReyShader::makeShader(ShaderPrototype::fromMemory(LIGHT_VS, LIGHT_FS));
-   _lightShader->setLocation(SHADER_LOC_MATRIX_MODEL, "matModel");
-   _lightShader->setLocation(SHADER_LOC_MATRIX_NORMAL, "matNormal");
-   auto& shader = *_lightShader;
-   _uniforms.viewPos     = shader.getUniform<Vec3<float>>("viewPos");
-   _uniforms.ambient     = shader.getUniform<Vec3<float>>("ambient");
-   _uniforms.lightCount  = shader.getUniform<int>("lightCount");
-   _uniforms.lightType   = shader.getUniform<int>("lightType[0]");
-   _uniforms.lightVector = shader.getUniform<Vec3<float>>("lightVector[0]");
-   _uniforms.lightColor  = shader.getUniform<Vec3<float>>("lightColor[0]");
-   _uniforms.lightRange  = shader.getUniform<float>("lightRange[0]");
+   auto make = [](const char* vs, const char* fs){
+      auto shader = ReyShader::makeShader(ShaderPrototype::fromMemory(vs, fs));
+      shader->setLocation(SHADER_LOC_MATRIX_MODEL, "matModel");
+      shader->setLocation(SHADER_LOC_MATRIX_NORMAL, "matNormal");
+      return shader;
+   };
+   _lightShader = make(LIGHT_VS, LIGHT_FS);
+   _skinnedLightShader = make(SKINNED_VS, LIGHT_FS);
+   _skinnedFlatShader = make(SKINNED_VS, FLAT_FS);
+   for (size_t i = 0; i < _uniforms.size(); i++) {
+      auto& shader = i == 0 ? *_lightShader : *_skinnedLightShader;
+      auto& u = _uniforms[i];
+      u.viewPos     = shader.getUniform<Vec3<float>>("viewPos");
+      u.ambient     = shader.getUniform<Vec3<float>>("ambient");
+      u.lightCount  = shader.getUniform<int>("lightCount");
+      u.lightType   = shader.getUniform<int>("lightType[0]");
+      u.lightVector = shader.getUniform<Vec3<float>>("lightVector[0]");
+      u.lightColor  = shader.getUniform<Vec3<float>>("lightColor[0]");
+      u.lightRange  = shader.getUniform<float>("lightRange[0]");
+   }
    _gpuLoaded = true;
 }
 
@@ -120,13 +177,15 @@ void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights) {
       colors[count] = colorToVec3(light->getColor(), light->getIntensity());
       count++;
    }
-   _uniforms.viewPos.setValue(_camera3D.position);
-   _uniforms.ambient.setValue(colorToVec3(_ambient));
-   _uniforms.lightCount.setValue(count);
-   _uniforms.lightType.setValues(std::span(types).first(count));
-   _uniforms.lightVector.setValues(std::span(vectors).first(count));
-   _uniforms.lightColor.setValues(std::span(colors).first(count));
-   _uniforms.lightRange.setValues(std::span(ranges).first(count));
+   for (auto& u : _uniforms) {
+      u.viewPos.setValue(_camera3D.position);
+      u.ambient.setValue(colorToVec3(_ambient));
+      u.lightCount.setValue(count);
+      u.lightType.setValues(std::span(types).first(count));
+      u.lightVector.setValues(std::span(vectors).first(count));
+      u.lightColor.setValues(std::span(colors).first(count));
+      u.lightRange.setValues(std::span(ranges).first(count));
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -158,7 +217,7 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
    }
 
    {
-      RenderContext3D context3D(defaultShader);
+      RenderContext3D context3D(defaultShader, lights.empty() ? _skinnedFlatShader : _skinnedLightShader);
       auto cameraMode = renderContext.cameraContext(_camera3D);
       for (auto& child : getChildren()) {
          if (auto drawable = child->as<Internal::Drawable3D>()) {

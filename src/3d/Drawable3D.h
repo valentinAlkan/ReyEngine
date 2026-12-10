@@ -41,7 +41,11 @@ namespace ReyEngine {
    public:
       /// defaultShader is used for any material that hasn't been given a shader of its own (Canvas3D passes its
       /// lighting shader when there are lights). Null means raylib's default, unlit, shader.
-      explicit RenderContext3D(const std::shared_ptr<ReyShader>& defaultShader = nullptr): _defaultShader(defaultShader){}
+      /// defaultSkinnedShader likewise, for skinned meshes (it must skin: see drawSkinnedMesh).
+      explicit RenderContext3D(const std::shared_ptr<ReyShader>& defaultShader = nullptr, const std::shared_ptr<ReyShader>& defaultSkinnedShader = nullptr)
+      : _defaultShader(defaultShader)
+      , _defaultSkinnedShader(defaultSkinnedShader)
+      {}
       void push(const Transform3D& local){_stack.push_back(_stack.empty() ? local : local * _stack.back());}
       //doesn't check for empty!
       void pop(){_stack.pop_back();}
@@ -49,6 +53,18 @@ namespace ReyEngine {
       /// draw a mesh in the current local space
       void drawMesh(const ReyMesh& mesh, const ReyMaterial& material) const {
          DrawMesh(mesh.getMesh(), resolve(material.getMaterial(), material.getShader() != nullptr), getTransform().matrix);
+      }
+      /// Draw a skinned mesh in the current local space, its vertices moved by bones: each its model transform times its
+      /// inverse bind (Animation3D's skinningFromModel), as raylib matrices. A material without a shader of its own gets
+      /// the default skinned shader; one with its own must skin (take boneMatrices, vertexBoneIds and vertexBoneWeights).
+      void drawSkinnedMesh(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning) const {
+         if (!_defaultSkinnedShader && !material.getShader()) return; //nothing to skin it with
+         Mesh m = mesh.getMesh();
+         m.boneMatrices = const_cast<Matrix*>(skinning.data()); //only read, by DrawMesh
+         m.boneCount = (int)skinning.size();
+         Material resolved = material.getMaterial();
+         if (!material.getShader()) resolved.shader = _defaultSkinnedShader->getShader();
+         DrawMesh(m, resolved, getTransform().matrix);
       }
       /// draw a model in the current local space, tinting all its materials
       void drawModel(const ReyModel& reyModel, const ColorRGBA& tint = Colors::white) const {
@@ -70,7 +86,7 @@ namespace ReyEngine {
          if (!hasOwnShader && _defaultShader) material.shader = _defaultShader->getShader();
          return material;
       }
-      std::shared_ptr<ReyShader> _defaultShader;
+      std::shared_ptr<ReyShader> _defaultShader, _defaultSkinnedShader;
       std::vector<Transform3D> _stack;
    };
 
