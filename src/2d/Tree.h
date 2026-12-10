@@ -361,12 +361,15 @@ namespace ReyEngine{
       std::optional<size_t> _headerHovered;
       std::optional<size_t> _headerPressed; //the column whose header the left button went down on, while it's held
       /// a column edge being dragged: the column getting wider or narrower, where the drag started, its width then,
-      /// and whether it widens as the mouse goes left (the column right of a stretching one)
+      /// and whether it widens as the mouse goes left (the column right of a stretching one); and the column right of
+      /// the edge, when the two trade width, with its width then
       struct Resize {
          size_t column;
          float startX;
          float startWidth;
          bool inverse;
+         std::optional<size_t> partner;
+         float partnerStartWidth = 0;
       };
       std::optional<Resize> _resizing;
       bool _columnsResizable = true;

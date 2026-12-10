@@ -167,12 +167,16 @@ void FileBrowser::_on_rect_changed(){
    const float placesWidth = std::round(std::clamp(size.x * 0.22f, row * 6, row * 9));
    _systemBrowserTree->setRect({pad, y, placesWidth, bodyBottom - y});
    _directoryTree->setRect({pad + placesWidth + pad, y, size.x - pad - (pad + placesWidth + pad), bodyBottom - y});
-   //Name takes what the others leave. Set once for the font's size, so widths the user drags stay put.
-   if (row != _columnWidthsRow) {
-      _columnWidthsRow = row;
-      _directoryTree->setColumnWidth(MODIFIED, std::round(row * 5.4f));
-      _directoryTree->setColumnWidth(TYPE, std::round(row * 4.2f));
-      _directoryTree->setColumnWidth(SIZE, std::round(row * 3.4f));
+   //Name takes what the others leave. Their widths follow the font, but together they leave Name at least 40% of
+   // the list, however large the font; once the user has dragged an edge, the widths are theirs.
+   if (!_columnsUserSized) {
+      const float wanted[] = {row * 5.4f, row * 4.2f, row * 3.4f};
+      const float total = wanted[0] + wanted[1] + wanted[2];
+      const float room = _directoryTree->getWidth() * 0.6f;
+      const float scale = total > room && room > 0 ? room / total : 1;
+      _directoryTree->setColumnWidth(MODIFIED, std::round(wanted[0] * scale));
+      _directoryTree->setColumnWidth(TYPE, std::round(wanted[1] * scale));
+      _directoryTree->setColumnWidth(SIZE, std::round(wanted[2] * scale));
    }
 }
 
@@ -219,6 +223,7 @@ void FileBrowser::_init() {
       {.title = "Size", .width = 80, .align = Tree::Column::Align::RIGHT, .compare = foldersFirst(byKey(SIZE))},
    });
    _directoryTree->setSort(NAME, Tree::SortOrder::ASCENDING);
+   _directoryTree->subscribe<Tree::EventColumnResized>(_directoryTree, [this](const Tree::EventColumnResized&){_columnsUserSized = true;});
 
    _fileNameLabel = make_child<Label>(getNode(), "fileNameLabel", "File name:");
    _fileName = make_child<LineEdit>(getNode(), "fileName", "");

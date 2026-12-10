@@ -111,7 +111,7 @@ namespace ReyEngine {
       Rect<float> _titleRect;
       bool _draggable = true;
       std::optional<Pos<float>> _dragGrab; //where in the dialog the title was grabbed, while it's dragged
-      float _columnWidthsRow = 0;         //the row height the column widths were set for: they're the user's after
+      bool _columnsUserSized = false;     //a column edge has been dragged: the widths are the user's from then on
       Handled _processInput(const InputEvent&) override;
       Rect<float> _footerRect;
 

@@ -509,7 +509,10 @@ void Tree::_showResizeCursor(bool show) {
 std::optional<size_t> Tree::edgeAt(const Pos<float>& localPos) const {
    if (!_columnsResizable || localPos.y < 0 || localPos.y >= headerHeight()) return std::nullopt;
    auto spans = getColumnSpans();
+   bool anyStretch = std::any_of(_columns.begin(), _columns.end(), [](const Column& c){return c.stretch;});
    for (size_t column = 0; column < spans.size(); column++) {
+      //with a stretching column the last one's right edge is the tree's: the columns fill it, so it doesn't move
+      if (anyStretch && column + 1 == spans.size()) break;
       float edge = spans[column].first + spans[column].second;
       if (std::abs(localPos.x - edge) > EDGE_GRAB) continue;
       //a stretching column's edge moves the one right of it
@@ -531,9 +534,19 @@ Handled Tree::headerInput(const InputEvent& event, const Pos<float>& localPos) {
    if (button.button != InputInterface::MouseButton::LEFT || !inHeader) return nullptr;
    if (button.isDown) {
       if (auto edge = edgeAt(localPos)) {
+         //An edge moves only the two columns either side of it. Right of a stretching column, the column right of the
+         // edge gives or takes, and the stretching one makes up the difference. Otherwise the column left of the edge
+         // trades width with the one right of it (when that can be resized; a stretching one adjusts on its own).
+         auto spans = getColumnSpans();
          bool inverse = _columns[edge.value()].stretch;
          size_t column = inverse ? edge.value() + 1 : edge.value();
-         _resizing = Resize{column, localPos.x, getColumnSpans()[column].second, inverse};
+         Resize resize{column, localPos.x, spans[column].second, inverse};
+         size_t right = edge.value() + 1;
+         if (!inverse && right < _columns.size() && _columns[right].resizable && !_columns[right].stretch) {
+            resize.partner = right;
+            resize.partnerStartWidth = spans[right].second;
+         }
+         _resizing = resize;
       } else _headerPressed = columnAt(localPos.x);
       return this;
    }
@@ -597,9 +610,18 @@ Handled Tree::_unhandled_input(const InputEvent& event) {
           if (_resizing) {
              auto& resize = _resizing.value();
              float dx = localPos.x - resize.startX;
+             if (resize.partner) {
+                //what one gains the other loses, neither going under its minimum
+                auto partner = resize.partner.value();
+                float least = std::min(0.0f, _columns[resize.column].minWidth - resize.startWidth);
+                float most = std::max(0.0f, resize.partnerStartWidth - _columns[partner].minWidth);
+                dx = std::clamp(dx, least, most);
+                setColumnWidth(partner, resize.partnerStartWidth - dx);
+             }
              setColumnWidth(resize.column, resize.startWidth + (resize.inverse ? -dx : dx));
              if (event.isEvent<InputEventMouseButton>() && !event.toEvent<InputEventMouseButton>().isDown) {
                 publish(EventColumnResized(this, resize.column, _columns[resize.column].width));
+                if (resize.partner) publish(EventColumnResized(this, resize.partner.value(), _columns[resize.partner.value()].width));
                 _resizing.reset();
                 _showResizeCursor(mouseEvent->isInside() && edgeAt(localPos));
              }
