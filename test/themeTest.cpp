@@ -343,6 +343,13 @@ int main(int argc, char** argv) {
          if (out.empty()) throw std::runtime_error("no color named " + args[0]);
          return out;
       });
+#ifdef REY_NATIVE_THEME_WIN32
+      server->addCommand("partcache", "partcache: how many painted parts the native theme holds as textures", [root](const std::vector<std::string>&) {
+         auto native = dynamic_cast<const NativeWindowsTheme*>(&root->getTheme());
+         if (!native) throw std::runtime_error("not using the native theme (start with --native-theme)");
+         return std::to_string(native->texturesHeld()) + "\n";
+      });
+#endif
    }
 
    //exec

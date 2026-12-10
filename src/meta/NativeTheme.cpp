@@ -9,9 +9,27 @@ using namespace ReyEngine;
 using namespace ReyEngine::Style;
 
 /////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   /// Parts that stretch to whatever rect they're given are painted once, small, and drawn in nine slices: corners
+   /// as painted, edges stretched along their length, the middle both ways (see NINE_SLICE_MARGIN). Fixed-size
+   /// parts (arrows, and those drawn at their natural size) are painted at their size.
+   bool stretches(Part part) {
+      switch (part) {
+         case Part::CheckBox:
+         case Part::TreeExpander:
+         case Part::HeaderSortArrow:
+         case Part::ScrollArrowUp: case Part::ScrollArrowDown: case Part::ScrollArrowLeft: case Part::ScrollArrowRight:
+            return false;
+         default:
+            return true;
+      }
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 struct NativeWindowsTheme::Cache {
-   //a part painted at one size in one state. Parts that change length all the time (scroll thumbs) would
-   // fill this without end, so it is emptied when it gets this big.
+   //a part painted at one size in one state. Nine-sliced parts are painted at one small size whatever they're
+   // drawn at, so this stays small; it's emptied if it ever gets this big.
    static constexpr size_t MAX_ENTRIES = 512;
    std::unordered_map<uint64_t, std::unique_ptr<ReyTexture>> textures;
    std::unordered_map<unsigned, Size<int>> naturalSizes; //by part and state; {0,0} when the part has none
@@ -133,9 +151,45 @@ bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<
       at = {std::round(rect.x + (rect.width - natural.x) / 2), std::round(rect.y + (rect.height - natural.y) / 2), (float)natural.x, (float)natural.y};
    }
    if (at.width < 1 || at.height < 1) return true; //nothing to see, but nothing for the widget to draw either
-   auto texture = _cache->get(part, state, (int)at.width, (int)at.height);
+   if (!stretches(part)) {
+      auto texture = _cache->get(part, state, (int)at.width, (int)at.height);
+      if (!texture) return false;
+      drawTexture(*texture, {0, 0, at.width, at.height}, at, Colors::white);
+      return true;
+   }
+   //Nine slices. The part is painted with room for its corners and edges (a margin wide enough for any of the
+   // theme's rounded corners and edge lines) around a small middle; an axis shorter than that is painted at its
+   // own length and not sliced. So every button of one height, say, shares one texture, whatever its width.
+   const int margin = (int)std::round(NINE_SLICE_MARGIN * _scale);
+   const int middle = margin;
+   auto refLength = [&](float length){return std::min((int)length, margin * 2 + middle);};
+   const int refW = refLength(at.width), refH = refLength(at.height);
+   auto texture = _cache->get(part, state, refW, refH);
    if (!texture) return false;
-   drawTexture(*texture, {0, 0, at.width, at.height}, at, Colors::white);
+   //each axis cut into three: where they start and how long they are, in the texture and on screen
+   struct Cuts {float src[3]; float srcLen[3]; float dst[3]; float dstLen[3];};
+   auto cut = [&](float dstStart, float dstLength, int refLength_){
+      Cuts c{};
+      if ((int)dstLength == refLength_) {
+         //not sliced: one piece, the whole length
+         c.src[0] = 0; c.srcLen[0] = (float)refLength_; c.dst[0] = dstStart; c.dstLen[0] = dstLength;
+         return c;
+      }
+      float m = (float)margin;
+      c.src[0] = 0;                c.srcLen[0] = m;                    c.dst[0] = dstStart;                 c.dstLen[0] = m;
+      c.src[1] = m;                c.srcLen[1] = (float)refLength_ - 2 * m; c.dst[1] = dstStart + m;          c.dstLen[1] = dstLength - 2 * m;
+      c.src[2] = refLength_ - m;   c.srcLen[2] = m;                    c.dst[2] = dstStart + dstLength - m; c.dstLen[2] = m;
+      return c;
+   };
+   auto x = cut(at.x, at.width, refW);
+   auto y = cut(at.y, at.height, refH);
+   for (int row = 0; row < 3; row++) {
+      if (y.dstLen[row] <= 0) continue;
+      for (int col = 0; col < 3; col++) {
+         if (x.dstLen[col] <= 0) continue;
+         drawTexture(*texture, {x.src[col], y.src[row], x.srcLen[col], y.srcLen[row]}, {x.dst[col], y.dst[row], x.dstLen[col], y.dstLen[row]}, Colors::white);
+      }
+   }
    return true;
 }
 
@@ -152,4 +206,9 @@ ColorRGBA NativeWindowsTheme::partTextColor(Part part, const PartState& state) c
       if (auto color = _cache->textColor(part, state)) return color.value();
    }
    return Theme::partTextColor(part, state);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+size_t NativeWindowsTheme::texturesHeld() const {
+   return _cache->textures.size();
 }
