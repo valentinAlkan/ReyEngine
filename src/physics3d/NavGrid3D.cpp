@@ -84,14 +84,15 @@ void NavGrid3D::buildColumn(size_t x, size_t z) {
       }
       const int before = depth;
       depth = std::max(0, depth + change);
-      if (before == 0 && depth > 0) {
-         const float s = _settings.stepHeight, r = _settings.radius, h = _settings.height;
-         const bool room = ceiling - y >= h;
-         const V3 a(px, y + std::min(s + r, h - r), pz), b(px, y + h - r, pz);
-         if (flat && room && col.count < MAX_FLOORS && !_world.overlaps(Capsule{a, b, r}, _settings.mask)) col.y[col.count++] = y;
-      }
+      if (before == 0 && depth > 0 && flat && ceiling - y >= _settings.height && col.count < MAX_FLOORS && roomAt({px, y, pz})) col.y[col.count++] = y;
       if (before > 0 && depth == 0) ceiling = y;
    }
+}
+
+bool NavGrid3D::roomAt(const V3& feet, float slack) const {
+   const float s = _settings.stepHeight, r = _settings.radius - slack, h = _settings.height;
+   const V3 a(feet.x, feet.y + std::min(s + r, h - r), feet.z), b(feet.x, feet.y + h - r, feet.z);
+   return !_world.overlaps(Capsule{a, b, r}, _settings.mask);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -181,7 +182,7 @@ bool NavGrid3D::walkableLine(const V3& from, const V3& to) const {
    float y = yOf(at);
    const V3 d(to.x - from.x, 0, to.z - from.z);
    const float length = d.magnitude();
-   const int samples = (int)std::ceil(length / (_settings.cell * 0.5f));
+   const int samples = (int)std::ceil(length / std::min(_settings.cell * 0.5f, _settings.radius * 0.5f));
    for (int i = 1; i <= samples; i++) {
       const V3 p = from + d * ((float)i / (float)samples);
       long x, z;
@@ -189,6 +190,7 @@ bool NavGrid3D::walkableLine(const V3& from, const V3& to) const {
       const NavCell n = floorNear(x, z, y, _settings.stepHeight);
       if (n == NO_CELL) return false;
       y = yOf(n);
+      if (!roomAt({p.x, y, p.z}, LINE_SLACK)) return false;
    }
    return true;
 }

@@ -47,7 +47,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] NavCell nearest(const V3& p, float maxDistance) const;
       /// the cells next to one, that it can be walked to from (up to 8)
       void neighbours(NavCell cell, std::vector<NavCell>& out) const;
-      /// whether a body can walk straight from one point to the other, keeping to the grid
+      /// whether a body can walk straight from one point to the other: keeping to the grid, with room for it all the way
+      /// (the grid's cells have room for it at their middles; a line between them can pass nearer a corner)
       [[nodiscard]] bool walkableLine(const V3& from, const V3& to) const;
       /// A way from one point to another (feet positions, from's first, to's last, corners between), walking: none if
       /// either's off the grid or there's no way (searching no more than maxCells cells).
@@ -64,6 +65,11 @@ namespace ReyEngine::Physics3D {
       /// the floor in a column within a step of a height (the nearest), if any
       [[nodiscard]] NavCell floorNear(long x, long z, float y, float within) const;
       [[nodiscard]] bool columnOf(const V3& p, long& x, long& z) const;
+      /// whether a body standing on a floor at feet has room: nothing within its radius (less slack) above a step's height, up to its height
+      [[nodiscard]] bool roomAt(const V3& feet, float slack = 0) const;
+      /// a line's room is checked with this much less radius: what a row of cells a radius off a wall has (the cells'
+      /// middles pass, just; the points between them would touch, just)
+      static constexpr float LINE_SLACK = 0.02f;
 
       const PhysicsWorld3D& _world;
       NavSettings _settings;
