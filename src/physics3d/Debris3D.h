@@ -34,6 +34,7 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] V3 point(const V3& fromStart) const {return _center + _axes[0] * fromStart.x + _axes[1] * fromStart.y + _axes[2] * fromStart.z;}
       [[nodiscard]] bool isAsleep() const {return _asleep;}
       /// how hard it struck something in its last step: its speed into the surface (0: it struck nothing), for a sound
+      /// (asleep, it isn't stepped: this is still the step it fell asleep in)
       [[nodiscard]] float getLastHit() const {return _lastHit;}
       /// to look again at what's under it, when that may have gone (it sleeps again at once if it's still held)
       void wake() {_asleep = false;}
