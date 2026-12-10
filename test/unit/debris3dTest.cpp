@@ -20,6 +20,22 @@ namespace {
 }
 
 int main(){
+   {  // it tells how hard it struck: dropped 2 m, it lands at about 6 m/s; in the air, and lying there, nothing
+      const PhysicsWorld3D w = floorWorld();
+      Debris3D d({0, 2, 0}, {}, {}, {.radius = 0.1f});
+      float first = 0;
+      bool airborneQuiet = true;
+      for (int i = 0; i < 600 && first == 0; i++) {
+         d.step(w, FRAME);
+         if (d.getLastHit() > 0) first = d.getLastHit();
+         else airborneQuiet &= d.getCenter().y > 0.09f;
+      }
+      CHECK(airborneQuiet);
+      CHECK(first > 5 && first < 6.6f); //(sqrt(2 g 1.9): 6.1)
+      for (int i = 0; i < 600 && !d.isAsleep(); i++) d.step(w, FRAME);
+      d.step(w, FRAME);
+      CHECK(d.getLastHit() == 0);
+   }
    {  // dropped: falls, bounces lower each time, and settles on the floor
       const PhysicsWorld3D w = floorWorld();
       Debris3D d({0, 2, 0}, {}, {}, {.radius = 0.1f});
