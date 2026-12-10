@@ -20,6 +20,10 @@ namespace {
    }
 
    float lookahead(const RigidBody3D& b, float dt){return b.asleep ? 0 : std::min(b.velocity.magnitude() * dt, MAX_LOOKAHEAD);}
+
+   V3 column(const Mat3& m, int i){return i == 0 ? V3(m.r0.x, m.r1.x, m.r2.x) : i == 1 ? V3(m.r0.y, m.r1.y, m.r2.y) : V3(m.r0.z, m.r1.z, m.r2.z);}
+   /// a limit's no limit, this far round or more
+   constexpr float UNLIMITED = 3.14f;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -100,12 +104,14 @@ bool RigidBodies3D::remove(BodyId id) {
    wake(_bodies[(size_t)i].bounds.grown(_settings.contactMargin)); //(what rested on it falls)
    _bodies.erase(_bodies.begin() + i);
    std::erase_if(_cache, [id](const Cached& c){return c.key.a == id || c.key.b == id;});
+   std::erase_if(_joints, [id](const Joint3D& j){return j.a == id || j.b == id;});
    return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void RigidBodies3D::clear() {
    _bodies.clear();
+   _joints.clear();
    _cache.clear();
    _manifolds.clear();
    _points.clear();
@@ -178,6 +184,194 @@ bool RigidBodies3D::moveKinematic(BodyId id, const Mat3& rotation, const V3& tra
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+JointId RigidBodies3D::addJoint(const JointDef& def) {
+   const int ia = indexOf(def.a), ib = indexOf(def.b);
+   if (ia < 0 || ib < 0 || ia == ib) return NO_JOINT;
+   const RigidBody3D& A = _bodies[(size_t)ia];
+   const RigidBody3D& B = _bodies[(size_t)ib];
+   if (A.kinematic && B.kinematic) return NO_JOINT;
+   Joint3D j;
+   j.id = _nextJoint++;
+   j.a = def.a;
+   j.b = def.b;
+   j.kind = def.kind;
+   j.anchorA = A.rotation.transposed() * (def.anchorA - A.position);
+   j.anchorB = B.rotation.transposed() * (def.anchorB - B.position);
+   j.frameA = A.rotation.transposed() * def.frameA;
+   j.frameB = B.rotation.transposed() * def.frameB;
+   j.swing = def.swing;
+   j.twistLow = def.twistLow;
+   j.twistHigh = def.twistHigh;
+   _joints.push_back(j);
+   wakeAt((size_t)ia);
+   wakeAt((size_t)ib);
+   return j.id;
+}
+
+bool RigidBodies3D::removeJoint(JointId id) {
+   auto it = std::lower_bound(_joints.begin(), _joints.end(), id, [](const Joint3D& j, JointId i){return j.id < i;});
+   if (it == _joints.end() || it->id != id) return false;
+   wake(it->a);
+   wake(it->b);
+   _joints.erase(it);
+   return true;
+}
+
+const Joint3D* RigidBodies3D::findJoint(JointId id) const {
+   auto it = std::lower_bound(_joints.begin(), _joints.end(), id, [](const Joint3D& j, JointId i){return j.id < i;});
+   return it != _joints.end() && it->id == id ? &*it : nullptr;
+}
+
+void RigidBodies3D::measure(const Joint3D& j, V3& pA, V3& pB, Mat3& fA, Mat3& fB, float& swing, float& twist) const {
+   const RigidBody3D& A = _bodies[(size_t)indexOf(j.a)];
+   const RigidBody3D& B = _bodies[(size_t)indexOf(j.b)];
+   pA = A.toWorld(j.anchorA);
+   pB = B.toWorld(j.anchorB);
+   fA = A.rotation * j.frameA;
+   fB = B.rotation * j.frameB;
+   // B's axes in A's: the turn between them, as a swing of x and a twist about it
+   Quat q = Quat::fromMatrix(fA.transposed() * fB);
+   if (q.w < 0) q = {-q.w, -q.x, -q.y, -q.z};
+   twist = 2 * DMath::atan2(q.x, q.w);
+   const V3 xA = column(fA, 0), xB = column(fB, 0);
+   swing = DMath::atan2(xA.cross(xB).magnitude(), xA.dot(xB));
+}
+
+JointAngles RigidBodies3D::angles(JointId id) const {
+   const Joint3D* j = findJoint(id);
+   if (!j) return {};
+   V3 pA, pB;
+   Mat3 fA, fB;
+   JointAngles out;
+   measure(*j, pA, pB, fA, fB, out.swing, out.twist);
+   out.apart = (pB - pA).magnitude();
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RigidBodies3D::prepareJoints(float dt) {
+   _jointSteps.clear();
+   _jointRows.clear();
+   const float correct = _settings.jointCorrection / dt;
+   for (size_t ji = 0; ji < _joints.size(); ji++) {
+      Joint3D& j = _joints[ji];
+      const int ia = indexOf(j.a), ib = indexOf(j.b);
+      RigidBody3D& A = _bodies[(size_t)ia];
+      RigidBody3D& B = _bodies[(size_t)ib];
+      if (A.asleep && B.asleep) continue;
+      V3 pA, pB;
+      Mat3 fA, fB;
+      float swing, twist;
+      measure(j, pA, pB, fA, fB, swing, twist);
+      JointStep step;
+      step.joint = ji;
+      step.a = ia;
+      step.b = ib;
+      step.rA = pA - A.position;
+      step.rB = pB - B.position;
+      // the point: its 3x3 effective mass, column by column
+      auto k = [&](const V3& e){
+         return e * (A.invMass + B.invMass) + (A.invInertiaWorld * step.rA.cross(e)).cross(step.rA) + (B.invInertiaWorld * step.rB.cross(e)).cross(step.rB);
+      };
+      step.pointMass = Mat3::columns(k({1, 0, 0}), k({0, 1, 0}), k({0, 0, 1})).inverse().value_or(Mat3::zero());
+      step.pointPush = (pA - pB) * correct;
+      step.first = (uint32_t)_jointRows.size();
+      std::array<bool, 5> used{};
+      auto row = [&](const V3& axis, float speed, float pushSpeed, int bound, int slot){
+         const float k = axis.dot(A.invInertiaWorld * axis) + axis.dot(B.invInertiaWorld * axis);
+         if (!(k > 0)) return;
+         _jointRows.push_back({axis, 1 / k, speed, pushSpeed, bound, slot});
+         used[(size_t)slot] = true;
+      };
+      const V3 xA = column(fA, 0), xB = column(fB, 0);
+      if (j.kind == JointKind::HINGE) {
+         // only about its axis: not about the two across it (and the axes put back in line)
+         const V3 out = xA.cross(xB);
+         const V3 y = column(fA, 1), z = column(fA, 2);
+         row(y, 0, -out.dot(y) * correct, 0, 0);
+         row(z, 0, -out.dot(z) * correct, 0, 1);
+      } else if (j.swing < UNLIMITED && swing > 1e-4f) {
+         // swung no further than its cone
+         const V3 n = xA.cross(xB).normalize().value_or(column(fA, 1));
+         row(n, std::max(0.f, j.swing - swing) / dt, (j.swing - swing) * correct, 1, 2);
+      }
+      // twisted (a hinge: turned) within its range
+      const V3 t = j.kind == JointKind::HINGE ? xA : (xA + xB).normalize().value_or(xA);
+      if (j.twistHigh < UNLIMITED) row(t, std::max(0.f, j.twistHigh - twist) / dt, (j.twistHigh - twist) * correct, 1, 3);
+      if (j.twistLow > -UNLIMITED) row(t, std::min(0.f, j.twistLow - twist) / dt, (j.twistLow - twist) * correct, -1, 4);
+      step.count = (uint32_t)_jointRows.size() - step.first;
+      // warm start: last step's pushes, again (none for a row not there this step)
+      for (size_t s = 0; s < used.size(); s++) if (!used[s]) j.impulses[s] = 0;
+      const V3 p = j.pointImpulse;
+      A.velocity -= p * A.invMass;
+      A.angularVelocity -= A.invInertiaWorld * step.rA.cross(p);
+      B.velocity += p * B.invMass;
+      B.angularVelocity += B.invInertiaWorld * step.rB.cross(p);
+      for (uint32_t r = step.first; r < step.first + step.count; r++) {
+         const V3 turn = _jointRows[r].axis * j.impulses[(size_t)_jointRows[r].slot];
+         A.angularVelocity -= A.invInertiaWorld * turn;
+         B.angularVelocity += B.invInertiaWorld * turn;
+      }
+      _jointSteps.push_back(step);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RigidBodies3D::solveJoints() {
+   for (const JointStep& s : _jointSteps) {
+      Joint3D& j = _joints[s.joint];
+      RigidBody3D& A = _bodies[(size_t)s.a];
+      RigidBody3D& B = _bodies[(size_t)s.b];
+      for (uint32_t r = s.first; r < s.first + s.count; r++) {
+         const JointRow& row = _jointRows[r];
+         const float speed = (B.angularVelocity - A.angularVelocity).dot(row.axis);
+         float& total = j.impulses[(size_t)row.slot];
+         const float old = total;
+         total = old - row.mass * (speed - row.speed);
+         if (row.bound > 0) total = std::min(total, 0.f);
+         if (row.bound < 0) total = std::max(total, 0.f);
+         const V3 turn = row.axis * (total - old);
+         A.angularVelocity -= A.invInertiaWorld * turn;
+         B.angularVelocity += B.invInertiaWorld * turn;
+      }
+      // the point, last: it matters most
+      const V3 relative = B.velocity + B.angularVelocity.cross(s.rB) - A.velocity - A.angularVelocity.cross(s.rA);
+      const V3 p = s.pointMass * (relative * -1.f);
+      j.pointImpulse += p;
+      A.velocity -= p * A.invMass;
+      A.angularVelocity -= A.invInertiaWorld * s.rA.cross(p);
+      B.velocity += p * B.invMass;
+      B.angularVelocity += B.invInertiaWorld * s.rB.cross(p);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RigidBodies3D::pushJoints() {
+   for (JointStep& s : _jointSteps) {
+      const size_t a = (size_t)s.a, b = (size_t)s.b;
+      const RigidBody3D& A = _bodies[a];
+      const RigidBody3D& B = _bodies[b];
+      for (uint32_t r = s.first; r < s.first + s.count; r++) {
+         JointRow& row = _jointRows[r];
+         const float speed = (_pushSpin[b] - _pushSpin[a]).dot(row.axis);
+         const float old = row.pushImpulse;
+         row.pushImpulse = old - row.mass * (speed - row.pushSpeed);
+         if (row.bound > 0) row.pushImpulse = std::min(row.pushImpulse, 0.f);
+         if (row.bound < 0) row.pushImpulse = std::max(row.pushImpulse, 0.f);
+         const V3 turn = row.axis * (row.pushImpulse - old);
+         _pushSpin[a] -= A.invInertiaWorld * turn;
+         _pushSpin[b] += B.invInertiaWorld * turn;
+      }
+      const V3 relative = _pushVelocity[b] + _pushSpin[b].cross(s.rB) - _pushVelocity[a] - _pushSpin[a].cross(s.rA);
+      const V3 p = s.pointMass * (s.pointPush - relative);
+      _pushVelocity[a] -= p * A.invMass;
+      _pushSpin[a] -= A.invInertiaWorld * s.rA.cross(p);
+      _pushVelocity[b] += p * B.invMass;
+      _pushSpin[b] += B.invInertiaWorld * s.rB.cross(p);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool RigidBodies3D::applyImpulse(BodyId id, const V3& impulse, const V3& at) {
    const int i = indexOf(id);
    if (i < 0) return false;
@@ -196,6 +390,15 @@ void RigidBodies3D::step(float dt) {
       std::erase_if(_cache, [](const Cached& c){return c.key.a == NO_BODY;});
       _staticRevision = _statics->staticRevision();
    }
+   // joined: one awake wakes the other
+   for (const Joint3D& j : _joints) {
+      const int ia = indexOf(j.a), ib = indexOf(j.b);
+      if (_bodies[(size_t)ia].kinematic || _bodies[(size_t)ib].kinematic) continue; //(as still as it's moved)
+      if (_bodies[(size_t)ia].asleep != _bodies[(size_t)ib].asleep) {
+         wakeAt((size_t)ia);
+         wakeAt((size_t)ib);
+      }
+   }
    const float linear = 1 / (1 + _settings.linearDamping * dt), angular = 1 / (1 + _settings.angularDamping * dt);
    for (RigidBody3D& b : _bodies) {
       if (b.asleep || b.kinematic) continue;
@@ -205,6 +408,7 @@ void RigidBodies3D::step(float dt) {
       if (spin > _settings.maxAngularSpeed) b.angularVelocity = b.angularVelocity * (_settings.maxAngularSpeed / spin);
    }
    findContacts(dt);
+   prepareJoints(dt);
    solve();
    push();
    for (size_t i = 0; i < _bodies.size(); i++) {
@@ -259,6 +463,12 @@ void RigidBodies3D::findContacts(float dt) {
    });
    struct Pair {size_t a, b;};
    std::vector<Pair> pairs;
+   // joined bodies don't meet: the joint holds them as they're meant to be
+   std::vector<std::pair<BodyId, BodyId>> joined;
+   joined.reserve(_joints.size());
+   for (const Joint3D& j : _joints) joined.emplace_back(std::min(j.a, j.b), std::max(j.a, j.b));
+   std::sort(joined.begin(), joined.end());
+   auto areJoined = [&joined](BodyId p, BodyId q){return std::binary_search(joined.begin(), joined.end(), std::make_pair(std::min(p, q), std::max(p, q)));};
    for (size_t oi = 0; oi < order.size(); oi++) {
       const RigidBody3D& x = _bodies[order[oi]];
       const float reachX = margin + lookahead(x, dt);
@@ -268,6 +478,7 @@ void RigidBodies3D::findContacts(float dt) {
          if (y.bounds.lo.x > x.bounds.hi.x + reach) break;
          if ((x.asleep && y.asleep) || (x.kinematic && y.kinematic) || (x.group && x.group == y.group)) continue;
          if (!x.bounds.grown(reach).overlaps(y.bounds)) continue;
+         if (!joined.empty() && areJoined(x.id, y.id)) continue;
          pairs.push_back({std::min(order[oi], order[oj]), std::max(order[oi], order[oj])});
       }
    }
@@ -402,6 +613,7 @@ void RigidBodies3D::solve() {
       }
    }
    for (int iteration = 0; iteration < _settings.iterations; iteration++) {
+      solveJoints();
       for (const Manifold& m : _manifolds) {
          // friction, no more than the normal push allows (a circle of it)
          for (uint32_t i = 0; i < m.count; i++) {
@@ -439,8 +651,9 @@ void RigidBodies3D::push() {
    _pushSpin.assign(_bodies.size(), V3());
    bool any = false;
    for (const Manifold& m : _manifolds) for (uint32_t i = 0; i < m.count; i++) any |= _points[m.first + i].pushSpeed > 0;
-   if (!any) return;
+   if (!any && _jointSteps.empty()) return;
    for (int iteration = 0; iteration < _settings.pushIterations; iteration++) {
+      pushJoints();
       for (const Manifold& m : _manifolds) {
          for (uint32_t i = 0; i < m.count; i++) {
             Point& p = _points[m.first + i];
@@ -483,6 +696,11 @@ void RigidBodies3D::sleep(float dt) {
       // (the static world, and kinematic bodies, hold an island up, but don't join islands together)
       if (m.a < 0 || _bodies[(size_t)m.a].kinematic || _bodies[(size_t)m.b].kinematic) continue;
       const size_t ra = root((size_t)m.a), rb = root((size_t)m.b);
+      if (ra != rb) parent[std::max(ra, rb)] = std::min(ra, rb);
+   }
+   for (const Joint3D& j : _joints) {
+      if (_bodies[(size_t)indexOf(j.a)].kinematic || _bodies[(size_t)indexOf(j.b)].kinematic) continue;
+      const size_t ra = root((size_t)indexOf(j.a)), rb = root((size_t)indexOf(j.b));
       if (ra != rb) parent[std::max(ra, rb)] = std::min(ra, rb);
    }
    std::vector<char> restless(_bodies.size(), 0);

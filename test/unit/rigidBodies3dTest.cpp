@@ -585,6 +585,218 @@ int main(){
       run(bodies, 1);
       CHECK(near(bodies.find(ic)->position.y, 0.3f, 0.01f));
    }
+   // JOINTS
+   auto pivotAt = [](RigidBodies3D& bodies, const V3& at){
+      BodyDef def = boxAt(at, {0.02f, 0.02f, 0.02f});
+      def.kinematic = true;
+      return bodies.add(def);
+   };
+   auto ball = [](BodyId a, BodyId b, const V3& at){
+      JointDef j;
+      j.a = a;
+      j.b = b;
+      j.anchorA = j.anchorB = at;
+      return j;
+   };
+   {  // a pendulum: a small box a metre under its pivot swings with the period of a physical pendulum, 2π√(I/mgd)
+      RigidBodies3D bodies;
+      const BodyId pivot = pivotAt(bodies, {0, 2, 0});
+      const float start = 0.1f;
+      const BodyId bob = bodies.add(boxAt({std::sin(start), 2 - std::cos(start), 0}, {0.05f, 0.05f, 0.05f}, Quat::axisAngle({0, 0, 1}, start).matrix()));
+      CHECK(bodies.addJoint(ball(pivot, bob, {0, 2, 0})) != NO_JOINT);
+      float last = 0, firstCross = -1, lastCross = -1, apart = 0;
+      int crossings = 0;
+      for (int i = 0; i < 120 * 9; i++) {
+         bodies.step(DT);
+         const RigidBody3D& b = *bodies.find(bob);
+         apart = std::max(apart, std::fabs((b.position - V3(0, 2, 0)).magnitude() - 1));
+         const float x = b.position.x;
+         if (i > 0 && (last > 0) != (x > 0)) {
+            const float t = DT * ((float)i - x / (x - last)); //(between the steps)
+            if (firstCross < 0) firstCross = t;
+            lastCross = t;
+            crossings++;
+         }
+         last = x;
+      }
+      const float period = 2 * (lastCross - firstCross) / (float)(crossings - 1);
+      const float expected = 2 * PI * std::sqrt((1 + 0.02f / 12) / 9.81f);
+      std::printf("pendulum: period %.4f s (expected %.4f), its length off by at most %.5f m\n", period, expected, apart);
+      CHECK(near(period, expected, 0.01f * expected));
+      CHECK(apart < 0.002f);
+      CHECK(bodies.find(bob)->position.x < 0.12f && bodies.find(bob)->position.x > -0.12f); //(its swing's not grown)
+   }
+   {  // two joined, thrown spinning (no gravity): held together; momentum kept, and their spin not grown
+      RigidSettings still;
+      still.gravity = {};
+      still.linearDamping = still.angularDamping = 0;
+      RigidBodies3D bodies(nullptr, still);
+      BodyDef a = boxAt({-0.5f, 0, 0}, {0.5f, 0.1f, 0.1f}), b = boxAt({0.5f, 0, 0}, {0.5f, 0.2f, 0.2f});
+      a.velocity = {0, 1, 0};
+      a.angularVelocity = {0, 0, 3};
+      b.velocity = {0, -0.5f, 0.3f};
+      const BodyId ia = bodies.add(a), ib = bodies.add(b);
+      const JointId j = bodies.addJoint(ball(ia, ib, {0, 0, 0}));
+      auto momentum = [&]{return bodies.find(ia)->velocity * bodies.find(ia)->mass + bodies.find(ib)->velocity * bodies.find(ib)->mass;};
+      auto energy = [&]{
+         float e = 0;
+         for (BodyId id : {ia, ib}) {
+            const RigidBody3D& r = *bodies.find(id);
+            const Mat3 inertia = (r.rotation * r.invInertia * r.rotation.transposed()).inverse().value_or(Mat3::zero());
+            e += 0.5f * r.mass * r.velocity.dot(r.velocity) + 0.5f * r.angularVelocity.dot(inertia * r.angularVelocity);
+         }
+         return e;
+      };
+      bodies.step(DT);
+      const V3 p0 = momentum();
+      const float e0 = energy();
+      float apart = 0;
+      for (int i = 0; i < 600; i++) {
+         bodies.step(DT);
+         apart = std::max(apart, bodies.angles(j).apart);
+      }
+      const V3 p1 = momentum();
+      std::printf("joined pair: apart at most %.5f m; energy %.3f to %.3f\n", apart, e0, energy());
+      CHECK(apart < 0.003f);
+      CHECK(near(p1.x, p0.x, 1e-2f * (1 + p0.magnitude())) && near(p1.y, p0.y, 1e-2f * (1 + p0.magnitude())) && near(p1.z, p0.z, 1e-2f * (1 + p0.magnitude())));
+      CHECK(energy() <= e0 * 1.01f);
+   }
+   {  // a hinged door (about y, off a post): pushed, it swings about the hinge only, and doesn't sag
+      RigidBodies3D bodies;
+      const BodyId post = pivotAt(bodies, {0, 1, 0});
+      const BodyId door = bodies.add(boxAt({0.5f, 1, 0}, {0.5f, 1, 0.03f}));
+      JointDef j = ball(post, door, {0, 1, 0});
+      j.kind = JointKind::HINGE;
+      j.frameA = j.frameB = Mat3::columns({0, 1, 0}, {0, 0, 1}, {1, 0, 0}); //(x: up)
+      const JointId hinge = bodies.addJoint(j);
+      bodies.applyImpulse(door, {0, 0, -30}, {1, 1, 0}); //(120 kg, 40 kg m² about the hinge: 0.75 rad/s)
+      float sag = 0, apart = 0;
+      for (int i = 0; i < 240; i++) {
+         bodies.step(DT);
+         sag = std::max(sag, bodies.angles(hinge).swing);
+         apart = std::max(apart, bodies.angles(hinge).apart);
+      }
+      const RigidBody3D& d = *bodies.find(door);
+      std::printf("door: turned %.2f rad, sagged at most %.4f rad, apart %.5f m\n", bodies.angles(hinge).twist, sag, apart);
+      CHECK(std::fabs(bodies.angles(hinge).twist) > 0.5f); //(it swung)
+      CHECK(sag < 0.01f && apart < 0.003f);
+      CHECK(near(d.position.y, 1, 0.01f));
+   }
+   {  // a hinge's range: a plank on a hinge across it falls, and stops at its limit
+      RigidBodies3D bodies;
+      const BodyId post = pivotAt(bodies, {0, 1, 0});
+      const BodyId plank = bodies.add(boxAt({0, 1, -0.5f}, {0.05f, 0.02f, 0.5f})); //(level, out along -z)
+      JointDef j = ball(post, plank, {0, 1, 0});
+      j.kind = JointKind::HINGE;
+      j.twistLow = -0.6f; //(turning about +x takes -z down: negative)
+      j.twistHigh = 0.6f;
+      const JointId hinge = bodies.addJoint(j);
+      float least = 0;
+      for (int i = 0; i < 360; i++) {
+         bodies.step(DT);
+         least = std::min(least, bodies.angles(hinge).twist);
+      }
+      std::printf("plank on a hinge, range ±0.6: at %.3f, at the most %.3f\n", bodies.angles(hinge).twist, least);
+      CHECK(near(bodies.angles(hinge).twist, -0.6f, 0.02f));
+      CHECK(least > -0.66f);
+      CHECK(bodies.find(plank)->asleep);
+   }
+   {  // a ball joint's cone and twist: knocked hard about, it stays within them
+      RigidBodies3D bodies;
+      const BodyId pivot = pivotAt(bodies, {0, 2, 0});
+      const BodyId bob = bodies.add(boxAt({0, 1.5f, 0}, {0.1f, 0.5f, 0.1f}));
+      JointDef j = ball(pivot, bob, {0, 2, 0});
+      j.frameA = j.frameB = Mat3::columns({0, -1, 0}, {1, 0, 0}, {0, 0, 1}); //(x: down it; right handed)
+      j.swing = 0.5f;
+      j.twistLow = -0.3f;
+      j.twistHigh = 0.3f;
+      const JointId id = bodies.addJoint(j);
+      bodies.applyImpulse(bob, {60, 0, 30}, {0, 1, 0});
+      bodies.setVelocity(bob, bodies.find(bob)->velocity, bodies.find(bob)->angularVelocity + V3(0, 12, 0));
+      float swing = 0, twist = 0;
+      for (int i = 0; i < 360; i++) {
+         bodies.step(DT);
+         swing = std::max(swing, bodies.angles(id).swing);
+         twist = std::max(twist, std::fabs(bodies.angles(id).twist));
+      }
+      std::printf("cone 0.5, twist ±0.3: swung at most %.3f, twisted at most %.3f\n", swing, twist);
+      CHECK(swing < 0.56f && swing > 0.4f);
+      CHECK(twist < 0.36f && twist > 0.2f);
+   }
+   {  // a chain of ten links hung from a pivot, let fall from level: holds together, swings down, hangs and sleeps; twice the same
+      auto chain = []{
+         RigidSettings damped; //(a chain swings a long while: air's as thick as this, to see it hang still)
+         damped.linearDamping = damped.angularDamping = 0.6f;
+         RigidBodies3D bodies(nullptr, damped);
+         BodyId last = bodies.add([]{BodyDef d = boxAt({0, 3, 0}, {0.02f, 0.02f, 0.02f}); d.kinematic = true; return d;}());
+         std::vector<JointId> joints;
+         for (int i = 0; i < 10; i++) {
+            const float x = 0.2f * (float)i;
+            const BodyId link = bodies.add(boxAt({x + 0.1f, 3, 0}, {0.1f, 0.03f, 0.03f}));
+            JointDef j;
+            j.a = last;
+            j.b = link;
+            j.anchorA = j.anchorB = {x, 3, 0};
+            joints.push_back(bodies.addJoint(j));
+            last = link;
+         }
+         float apart = 0;
+         for (int i = 0; i < 120 * 20; i++) {
+            bodies.step(DT);
+            for (JointId j : joints) apart = std::max(apart, bodies.angles(j).apart);
+         }
+         std::vector<float> out{apart};
+         for (const auto& b : bodies.bodies()) out.insert(out.end(), {b.position.x, b.position.y, b.position.z, b.asleep ? 1.f : 0.f});
+         return out;
+      };
+      const auto a = chain(), b = chain();
+      CHECK(a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+      std::printf("chain: apart at most %.4f m; its end at %.3f %.3f\n", a[0], a[a.size() - 4], a[a.size() - 3]);
+      CHECK(a[0] < 0.01f);
+      bool hanging = true, asleep = true;
+      for (size_t i = 5; i < a.size(); i += 4) {hanging &= std::fabs(a[i]) < 0.1f && a[i + 1] < 3; asleep &= a[i + 3] == 1;}
+      CHECK(hanging);
+      CHECK(asleep);
+   }
+   {  // a body of joined parts (a rough ragdoll: torso, head, arms, legs) dropped on the floor: lands, comes to rest, sleeps
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(10, 2));
+      RigidBodies3D bodies(&world);
+      auto part = [&](const V3& at, const V3& half){
+         BodyDef d = boxAt(at, half);
+         d.group = 1; //(its parts pass through each other)
+         return bodies.add(d);
+      };
+      const BodyId torso = part({0, 2, 0}, {0.18f, 0.3f, 0.1f});
+      std::vector<JointId> joints;
+      auto join = [&](BodyId b, const V3& at, JointKind kind, float swing, float lo, float hi, const Mat3& frame){
+         JointDef j = ball(torso, b, at);
+         j.kind = kind;
+         j.swing = swing;
+         j.twistLow = lo;
+         j.twistHigh = hi;
+         j.frameA = j.frameB = frame;
+         joints.push_back(bodies.addJoint(j));
+      };
+      const Mat3 down = Mat3::columns({0, -1, 0}, {1, 0, 0}, {0, 0, 1});
+      join(part({0, 2.45f, 0}, {0.1f, 0.12f, 0.1f}), {0, 2.3f, 0}, JointKind::BALL, 0.6f, -0.8f, 0.8f, Mat3::columns({0, 1, 0}, {0, 0, 1}, {1, 0, 0}));
+      join(part({-0.25f, 2, 0}, {0.05f, 0.3f, 0.05f}), {-0.25f, 2.3f, 0}, JointKind::BALL, 1.5f, -1, 1, down);
+      join(part({0.25f, 2, 0}, {0.05f, 0.3f, 0.05f}), {0.25f, 2.3f, 0}, JointKind::BALL, 1.5f, -1, 1, down);
+      join(part({-0.1f, 1.3f, 0}, {0.07f, 0.4f, 0.07f}), {-0.1f, 1.7f, 0}, JointKind::BALL, 1.2f, -0.5f, 0.5f, down);
+      join(part({0.1f, 1.3f, 0}, {0.07f, 0.4f, 0.07f}), {0.1f, 1.7f, 0}, JointKind::BALL, 1.2f, -0.5f, 0.5f, down);
+      bodies.setVelocity(torso, {0.5f, 0, -1}, {1, 0.5f, 2});
+      float apart = 0, lowest = 10;
+      int steps = 0;
+      for (; steps < 120 * 6 && bodies.awakeCount() > 0; steps++) {
+         bodies.step(DT);
+         for (JointId j : joints) apart = std::max(apart, bodies.angles(j).apart);
+         for (const auto& b : bodies.bodies()) lowest = std::min(lowest, b.bounds.lo.y);
+      }
+      std::printf("ragdoll: asleep after %.2f s, apart at most %.4f m, lowest %.4f\n", (float)steps * DT, apart, lowest);
+      CHECK(bodies.awakeCount() == 0);
+      CHECK(apart < 0.02f);
+      CHECK(lowest > -0.03f);
+   }
    {  // two hundred boxes falling into a pile: how long a step takes, and they settle
       PhysicsWorld3D world;
       world.addStaticMesh(tiledFloor(10, 2));

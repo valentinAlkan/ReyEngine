@@ -26,6 +26,39 @@ namespace ReyEngine::Physics3D {
       uint32_t group = 0;              //bodies of the same group (not 0) pass through each other
    };
 
+   /// which joint: given when it's added, never reused
+   using JointId = uint32_t;
+   constexpr JointId NO_JOINT = 0;
+   /// BALL: turns any way about its point, within a cone (swing) and a twist about its axis; HINGE: about its axis only,
+   /// within a range
+   enum class JointKind {BALL, HINGE};
+
+   /// Two bodies held together at a point (and not meeting each other). Each has the joint's axes on it (x: the twist or hinge axis); where those
+   /// line up is the joint at rest, and its angles are measured from there: swing, how far the two x axes are apart,
+   /// and twist, how far the rest is turned about x. So a joint can be made with its bodies posed any way.
+   struct JointDef {
+      BodyId a = NO_BODY, b = NO_BODY;
+      JointKind kind = JointKind::BALL;
+      V3 anchorA, anchorB;          //the point, on each, in the world as they are now (one point, if they're together)
+      Mat3 frameA, frameB;          //the axes, on each (as columns), in the world as they are now
+      float swing = 3.2f;           //BALL: radians the x axes may be apart, at most (π or more: as far as they like)
+      float twistLow = -3.2f;       //BALL: the twist's range; HINGE: the turn about the axis's (radians)
+      float twistHigh = 3.2f;
+   };
+   /// a joint, as it is
+   struct Joint3D {
+      JointId id = NO_JOINT;
+      BodyId a = NO_BODY, b = NO_BODY;
+      JointKind kind = JointKind::BALL;
+      V3 anchorA, anchorB;          //in each body's own space (about its centre of mass, unturned)
+      Mat3 frameA, frameB;          //in each body's own space
+      float swing = 0, twistLow = 0, twistHigh = 0;
+      V3 pointImpulse;              //(kept from step to step: each starts from the last's)
+      std::array<float, 5> impulses{}; //its turning rows': the hinge's two, swing, twist above, twist below
+   };
+   /// how a joint's bent: its swing and twist (radians), and how far its point's come apart (metres)
+   struct JointAngles {float swing = 0, twist = 0, apart = 0;};
+
    /// a body, as it is
    struct RigidBody3D {
       BodyId id = NO_BODY;
@@ -63,6 +96,7 @@ namespace ReyEngine::Physics3D {
       float contactMargin = 0.02f;       //contacts are made this far apart already (more for fast bodies), so they meet smoothly
       float allowedPenetration = 0.005f; //overlap left alone, so resting contacts don't chatter
       float correction = 0.2f;           //of the rest of an overlap pushed apart each step (moved apart, not set going)
+      float jointCorrection = 0.4f;      //of a joint's coming apart, or past its limits, put back each step (moved, not set going)
       float bounceThreshold = 1.0f;      //metres a second: slower hits don't bounce
       float sleepSpeed = 0.08f;          //metres (and radians) a second: slower than this, a body's still
       float sleepTime = 0.5f;            //seconds still, every body touching it too, before they sleep
@@ -126,6 +160,13 @@ namespace ReyEngine::Physics3D {
       /// every body in or touching a box: as when the static world's changed there
       void wake(const Aabb& region);
 
+      /// two bodies joined (both must be there; one may be kinematic, a fixed point to hang from); NO_JOINT if not. They wake.
+      JointId addJoint(const JointDef& def);
+      bool removeJoint(JointId id);
+      [[nodiscard]] const Joint3D* findJoint(JointId id) const;
+      [[nodiscard]] const std::vector<Joint3D>& joints() const {return _joints;}
+      [[nodiscard]] JointAngles angles(JointId id) const;
+
       /// on by dt seconds
       void step(float dt);
 
@@ -171,6 +212,31 @@ namespace ReyEngine::Physics3D {
          uint32_t count = 0;
       };
 
+      /// a joint's turning row, this step: about an axis, its effective mass, and what its speed about it's held to
+      struct JointRow {
+         V3 axis;
+         float mass = 0;
+         float speed = 0;         //the target: for an equal row, it; for an upper, the most; for a lower, the least
+         float pushSpeed = 0;     //the same, pushing back past limits or out of line
+         int bound = 0;           //0: equal; 1: at most (impulse ≤ 0); -1: at least (impulse ≥ 0)
+         int slot = 0;            //which of the joint's impulses it keeps
+         float pushImpulse = 0;
+      };
+      struct JointStep {
+         size_t joint;
+         int a, b;
+         V3 rA, rB;
+         Mat3 pointMass;          //the inverse of the point's 3x3 effective mass
+         V3 pointPush;            //the relative velocity that would put the point together again this step
+         V3 pointPushImpulse;
+         uint32_t first = 0, count = 0; //its rows, in _jointRows
+      };
+      void prepareJoints(float dt);
+      void solveJoints();
+      void pushJoints();
+      /// where a joint is now: its two points, axes, and angles
+      void measure(const Joint3D& j, V3& pA, V3& pB, Mat3& fA, Mat3& fB, float& swing, float& twist) const;
+
       void refresh(RigidBody3D& body) const;
       int indexOf(BodyId id) const;
       void wakeAt(size_t index);
@@ -191,5 +257,9 @@ namespace ReyEngine::Physics3D {
       std::vector<BodyContact> _contacts;
       std::vector<uint32_t> _triangles; //(scratch)
       std::vector<V3> _pushVelocity, _pushSpin; //(scratch: each body's, pushing out of overlaps this step)
+      std::vector<Joint3D> _joints;     //by id (added in order)
+      JointId _nextJoint = 1;
+      std::vector<JointStep> _jointSteps;
+      std::vector<JointRow> _jointRows;
    };
 }
