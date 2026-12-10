@@ -162,6 +162,8 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/PhysicsWorld3D.cpp
     src/physics3d/CharacterController3D.cpp
     src/physics3d/Debris3D.cpp
+    src/physics3d/Convex3D.cpp
+    src/physics3d/Destructible3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -173,6 +175,8 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/PhysicsWorld3D.cpp src/physics3d/PhysicsWorld3D.h
     src/physics3d/CharacterController3D.cpp src/physics3d/CharacterController3D.h
     src/physics3d/Debris3D.cpp src/physics3d/Debris3D.h
+    src/physics3d/Convex3D.cpp src/physics3d/Convex3D.h
+    src/physics3d/Destructible3D.cpp src/physics3d/Destructible3D.h
     src/math/ReyMath3D.h
 )
 
@@ -449,6 +453,10 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyDebris3DTest test/unit/debris3dTest.cpp)
     target_link_libraries(ReyDebris3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyDebris3DTest COMMAND ReyDebris3DTest)
+    add_executable(ReyDestructible3DTest test/unit/destructible3dTest.cpp)
+    target_link_libraries(ReyDestructible3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyDestructible3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyDestructible3DTest COMMAND ReyDestructible3DTest)
     add_executable(ReyCharacterController3DTest test/unit/characterController3dTest.cpp)
     target_link_libraries(ReyCharacterController3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyCharacterController3DTest COMMAND ReyCharacterController3DTest)

@@ -1,0 +1,306 @@
+#include "Convex3D.h"
+#include <algorithm>
+
+using namespace ReyEngine;
+using namespace ReyEngine::Physics3D;
+
+namespace {
+   /// which comes first, a or b, by x then y then z (so an edge is cut the same whichever way it's walked)
+   bool before(const V3& a, const V3& b){
+      if (a.x != b.x) return a.x < b.x;
+      if (a.y != b.y) return a.y < b.y;
+      return a.z < b.z;
+   }
+
+   /// two unit vectors at right angles to n and each other, with u x v == n
+   std::pair<V3, V3> basis(const V3& n){
+      const V3 other = std::fabs(n.x) < 0.6f ? V3(1, 0, 0) : V3(0, 1, 0);
+      const V3 u = n.cross(other).normalize().value_or(V3(0, 0, 1));
+      return {u, n.cross(u)};
+   }
+
+   /// Points on a plane facing n, as the corners of the convex polygon round them, anticlockwise seen from the side n
+   /// faces (Andrew's monotone chain, in the plane). Near duplicates and points in the middle of an edge are left out.
+   Polygon convexHull(const std::vector<V3>& points, const V3& n){
+      const auto [u, v] = basis(n);
+      struct P {float x, y; V3 at;};
+      std::vector<P> ps;
+      ps.reserve(points.size());
+      for (const V3& p : points) ps.push_back({p.dot(u), p.dot(v), p});
+      std::sort(ps.begin(), ps.end(), [](const P& a, const P& b){return a.x != b.x ? a.x < b.x : (a.y != b.y ? a.y < b.y : before(a.at, b.at));});
+      // near duplicates: one stands for all of them
+      std::vector<P> unique;
+      for (const P& p : ps) {
+         if (std::any_of(unique.begin(), unique.end(), [&p](const P& q){return (q.at - p.at).magnitude() <= PLANE_EPSILON;})) continue;
+         unique.push_back(p);
+      }
+      if (unique.size() < 3) return {};
+      auto cross = [](const P& o, const P& a, const P& b){return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);};
+      // a turn is counted only if it's clearly one: a point within a hair of the line is in the middle of the edge
+      auto turnsLeft = [&cross](const P& o, const P& a, const P& b){
+         const float length = std::max(std::fabs(b.x - o.x), std::fabs(b.y - o.y));
+         return cross(o, a, b) > PLANE_EPSILON * length;
+      };
+      std::vector<P> hull(unique.size() * 2);
+      size_t k = 0;
+      for (const P& p : unique) {
+         while (k >= 2 && !turnsLeft(hull[k - 2], hull[k - 1], p)) k--;
+         hull[k++] = p;
+      }
+      for (size_t i = unique.size() - 1, lower = k + 1; i-- > 0;) {
+         while (k >= lower && !turnsLeft(hull[k - 2], hull[k - 1], unique[i])) k--;
+         hull[k++] = unique[i];
+      }
+      hull.resize(k - 1);
+      if (hull.size() < 3) return {};
+      Polygon out;
+      out.reserve(hull.size());
+      for (const P& p : hull) out.push_back(p.at);
+      return out;
+   }
+
+   /// a polygon with corners repeated (within PLANE_EPSILON of the one before) taken out; empty if that leaves fewer than 3
+   Polygon tidied(Polygon p){
+      Polygon out;
+      out.reserve(p.size());
+      for (const V3& c : p) {
+         if (!out.empty() && (c - out.back()).magnitude() <= PLANE_EPSILON) continue;
+         out.push_back(c);
+      }
+      while (out.size() > 1 && (out.front() - out.back()).magnitude() <= PLANE_EPSILON) out.pop_back();
+      if (out.size() < 3 || polygonArea(out) <= PLANE_EPSILON * PLANE_EPSILON) return {};
+      return out;
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+PolygonSplit Physics3D::splitPolygon(const Polygon& polygon, const Plane& plane) {
+   const size_t n = polygon.size();
+   std::vector<float> d(n);
+   bool anyIn = false, anyOut = false;
+   for (size_t i = 0; i < n; i++) {
+      d[i] = plane.distance(polygon[i]);
+      anyIn |= d[i] < -PLANE_EPSILON;
+      anyOut |= d[i] > PLANE_EPSILON;
+   }
+   if (!anyIn) return {{}, polygon};
+   if (!anyOut) return {polygon, {}};
+   PolygonSplit s;
+   for (size_t i = 0; i < n; i++) {
+      const size_t j = (i + 1) % n;
+      const V3& a = polygon[i];
+      const float da = d[i], db = d[j];
+      if (da <= PLANE_EPSILON) s.inside.push_back(a);
+      if (da >= -PLANE_EPSILON) s.outside.push_back(a);
+      if ((da < -PLANE_EPSILON && db > PLANE_EPSILON) || (da > PLANE_EPSILON && db < -PLANE_EPSILON)) {
+         // cut from the end that comes first, so the edge is cut at the same point whichever way it's walked
+         const bool forward = before(a, polygon[j]);
+         const V3& p = forward ? a : polygon[j];
+         const V3& q = forward ? polygon[j] : a;
+         const float dp = forward ? da : db, dq = forward ? db : da;
+         const V3 cut = p + (q - p) * (dp / (dp - dq));
+         s.inside.push_back(cut);
+         s.outside.push_back(cut);
+      }
+   }
+   s.inside = tidied(std::move(s.inside));
+   s.outside = tidied(std::move(s.outside));
+   return s;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float Physics3D::polygonArea(const Polygon& polygon) {
+   if (polygon.size() < 3) return 0;
+   V3 sum;
+   for (size_t i = 1; i + 1 < polygon.size(); i++) sum += (polygon[i] - polygon[0]).cross(polygon[i + 1] - polygon[0]);
+   return sum.magnitude() * 0.5f;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+Aabb Physics3D::polygonBounds(const Polygon& polygon) {
+   Aabb box;
+   for (const V3& p : polygon) box.add(p);
+   return box;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Physics3D::triangulate(const Polygon& polygon, std::vector<Triangle>& out) {
+   for (size_t i = 1; i + 1 < polygon.size(); i++) out.push_back({polygon[0], polygon[i], polygon[i + 1]});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ConvexPolyhedron ConvexPolyhedron::box(const V3& center, const V3& halfExtents, const std::array<V3, 3>& axes) {
+   ConvexPolyhedron box;
+   const float half[3] = {halfExtents.x, halfExtents.y, halfExtents.z};
+   for (int axis = 0; axis < 3; axis++) {
+      for (int side = -1; side <= 1; side += 2) {
+         const V3 n = axes[axis] * (float)side;
+         const V3 faceCenter = center + n * half[axis];
+         const V3& a = axes[(axis + 1) % 3];
+         const V3& b = axes[(axis + 2) % 3];
+         const float ha = half[(axis + 1) % 3], hb = half[(axis + 2) % 3];
+         const std::vector<V3> corners{faceCenter - a * ha - b * hb, faceCenter + a * ha - b * hb, faceCenter + a * ha + b * hb, faceCenter - a * ha + b * hb};
+         box.addFace(Plane::through(faceCenter, n), convexHull(corners, n));
+      }
+   }
+   box.updateBounds();
+   return box;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void ConvexPolyhedron::addFace(const Plane& plane, Polygon face) {
+   if (face.size() < 3) return;
+   _planes.push_back(plane);
+   _faces.push_back(std::move(face));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void ConvexPolyhedron::updateBounds() {
+   _bounds = {};
+   for (const Polygon& f : _faces) for (const V3& p : f) _bounds.add(p);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool ConvexPolyhedron::contains(const V3& p, float margin) const {
+   if (empty()) return false;
+   return std::all_of(_planes.begin(), _planes.end(), [&](const Plane& plane){return plane.distance(p) < -margin;});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float ConvexPolyhedron::volume() const {
+   if (empty()) return 0;
+   const V3 ref = _faces[0][0];
+   float six = 0;
+   for (const Polygon& f : _faces) {
+      for (size_t i = 1; i + 1 < f.size(); i++) six += (f[0] - ref).dot((f[i] - ref).cross(f[i + 1] - ref));
+   }
+   return six / 6;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+V3 ConvexPolyhedron::centroid() const {
+   if (empty()) return {};
+   const V3 ref = _faces[0][0];
+   float total = 0;
+   V3 sum;
+   for (const Polygon& f : _faces) {
+      for (size_t i = 1; i + 1 < f.size(); i++) {
+         const float v = (f[0] - ref).dot((f[i] - ref).cross(f[i + 1] - ref));
+         total += v;
+         sum += (ref + f[0] + f[i] + f[i + 1]) * (v / 4);
+      }
+   }
+   return total > 0 ? sum / total : _bounds.center();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<Triangle> ConvexPolyhedron::triangles() const {
+   std::vector<Triangle> out;
+   for (const Polygon& f : _faces) triangulate(f, out);
+   return out;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::pair<ConvexPolyhedron, ConvexPolyhedron> ConvexPolyhedron::split(const Plane& plane) const {
+   if (empty()) return {};
+   bool anyIn = false, anyOut = false;
+   for (const Polygon& f : _faces) {
+      for (const V3& p : f) {
+         const float d = plane.distance(p);
+         anyIn |= d < -PLANE_EPSILON;
+         anyOut |= d > PLANE_EPSILON;
+      }
+   }
+   if (!anyIn) return {{}, *this};
+   if (!anyOut) return {*this, {}};
+   ConvexPolyhedron inside, outside;
+   std::vector<V3> onPlane; //the corners of the new face, where it's cut
+   for (size_t i = 0; i < _faces.size(); i++) {
+      PolygonSplit s = splitPolygon(_faces[i], plane);
+      for (const V3& p : s.inside) if (std::fabs(plane.distance(p)) <= PLANE_EPSILON * 2) onPlane.push_back(p);
+      inside.addFace(_planes[i], std::move(s.inside));
+      outside.addFace(_planes[i], std::move(s.outside));
+   }
+   Polygon cap = convexHull(onPlane, plane.normal);
+   if (cap.size() >= 3) {
+      Polygon reversed(cap.rbegin(), cap.rend());
+      inside.addFace(plane, std::move(cap));
+      outside.addFace(plane.flipped(), std::move(reversed));
+   }
+   // a sliver too thin to be a solid (all of it within a hair of the plane) is nothing
+   if (inside._faces.size() < 4) inside = {};
+   if (outside._faces.size() < 4) outside = {};
+   inside.updateBounds();
+   outside.updateBounds();
+   return {std::move(inside), std::move(outside)};
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ConvexPolyhedron ConvexPolyhedron::intersection(const ConvexPolyhedron& other) const {
+   if (empty() || other.empty() || !_bounds.overlaps(other._bounds)) return {};
+   ConvexPolyhedron result = *this;
+   for (const Plane& p : other._planes) {
+      result = result.clipped(p);
+      if (result.empty()) break;
+   }
+   return result;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<ConvexPolyhedron> ConvexPolyhedron::minus(const ConvexPolyhedron& other) const {
+   if (empty()) return {};
+   if (other.empty() || !_bounds.overlaps(other._bounds)) return {*this};
+   std::vector<ConvexPolyhedron> pieces;
+   ConvexPolyhedron remaining = *this;
+   for (const Plane& p : other._planes) {
+      auto [in, out] = remaining.split(p);
+      if (!out.empty()) pieces.push_back(std::move(out));
+      remaining = std::move(in);
+      if (remaining.empty()) break;
+   }
+   return pieces; //(what's left is inside the other)
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Physics3D::subtractPolygon(const Polygon& polygon, const ConvexPolyhedron& solid, std::vector<Polygon>& out, bool solidWinsTies) {
+   if (polygon.size() < 3) return;
+   if (solid.empty() || !polygonBounds(polygon).overlaps(solid.bounds())) {
+      out.push_back(polygon);
+      return;
+   }
+   // wholly in front of one of its faces: clear of it, and kept whole (rather than cut up by its other faces first)
+   for (const Plane& p : solid.planes()) {
+      if (std::all_of(polygon.begin(), polygon.end(), [&p](const V3& c){return p.distance(c) >= -PLANE_EPSILON;})
+       && std::any_of(polygon.begin(), polygon.end(), [&p](const V3& c){return p.distance(c) > PLANE_EPSILON;})) {
+         out.push_back(polygon);
+         return;
+      }
+   }
+   V3 facing; //(not normalized: only its sign against a plane's is wanted)
+   for (size_t i = 1; i + 1 < polygon.size(); i++) facing += (polygon[i] - polygon[0]).cross(polygon[i + 1] - polygon[0]);
+   Polygon remaining = polygon;
+   for (const Plane& p : solid.planes()) {
+      const bool onIt = std::all_of(remaining.begin(), remaining.end(), [&p](const V3& c){return std::fabs(p.distance(c)) <= PLANE_EPSILON;});
+      if (onIt) {
+         // on this face of it: in it (as far as this face goes), or out of it
+         const float way = facing.dot(p.normal);
+         if (way > 0 || solidWinsTies) continue;
+         out.push_back(std::move(remaining));
+         return;
+      }
+      PolygonSplit s = splitPolygon(remaining, p);
+      if (!s.outside.empty()) out.push_back(std::move(s.outside));
+      remaining = std::move(s.inside);
+      if (remaining.empty()) return;
+   }
+   //(what's left is inside it)
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+V3 SplitMix64::direction() {
+   for (;;) {
+      const V3 v(range(-1, 1), range(-1, 1), range(-1, 1));
+      const float lengthSquared = v.dot(v);
+      if (lengthSquared > 0.01f && lengthSquared <= 1) return v / std::sqrt(lengthSquared);
+   }
+}
