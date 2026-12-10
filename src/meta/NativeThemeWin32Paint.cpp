@@ -221,6 +221,19 @@ bool NativeWin32::naturalSize(Part part, const Style::PartState& state, unsigned
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+bool NativeWin32::bitmapSize(Part part, const Style::PartState& state, unsigned dpi, int& width, int& height) {
+   if (!hasNaturalSize(part)) return false;
+   auto native = lookup(part, state);
+   auto theme = native.className ? themeFor(native.className, dpi) : nullptr;
+   if (!theme) return false;
+   SIZE size = {};
+   if (FAILED(GetThemePartSize(theme, nullptr, native.layers[0].part, native.layers[0].state, nullptr, TS_TRUE, &size))) return false;
+   width = size.cx;
+   height = size.cy;
+   return width > 0 && height > 0;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool NativeWin32::hasPart(Part part) {
    auto native = lookup(part, {});
    auto theme = native.className ? themeFor(native.className) : nullptr;

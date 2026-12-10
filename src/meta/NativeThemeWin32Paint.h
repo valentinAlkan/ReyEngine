@@ -22,6 +22,9 @@ namespace ReyEngine::NativeWin32 {
 
    /// The part's own size, for parts drawn at one (checkboxes, tree expanders, sort arrows); false otherwise.
    bool naturalSize(Style::Part, const Style::PartState&, unsigned dpi, int& width, int& height);
+   /// The size of the bitmap the theme has for such a part at the DPI. Smaller than naturalSize when the theme has
+   /// no bitmap for the DPI (it only loads those for the DPI the user signed in at) and would stretch a smaller one.
+   bool bitmapSize(Style::Part, const Style::PartState&, unsigned dpi, int& width, int& height);
 
    /// Whether the system's theme has the part
    bool hasPart(Style::Part);

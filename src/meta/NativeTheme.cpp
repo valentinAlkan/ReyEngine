@@ -1,6 +1,7 @@
 // Built only on Windows (see REY_ENABLE_NATIVE_THEME in CMakeLists.txt). The Win32 calls are in NativeThemeWin32Paint.cpp.
 #include "NativeTheme.h"
 #include "NativeThemeWin32Paint.h"
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <unordered_map>
@@ -24,6 +25,113 @@ namespace {
             return true;
       }
    }
+
+   /// Small parts the theme may only have 96-DPI bitmaps for, as shapes, in the 96-DPI bitmap's pixels (pixel
+   /// centres at .5): a rounded box, and a stroke (a tick or a chevron) over it. Drawn at a higher DPI from these,
+   /// they stay sharp where Windows would stretch the small bitmap a pixel at a time. Their colours come from that
+   /// bitmap, so they still look like the system's.
+   struct Glyph {
+      bool box = false;  //a rounded box the bitmap's size: a border when its edge differs from its inside
+      float radius = 0;
+      std::vector<Pos<float>> stroke;
+      float strokeWidth = 0;
+   };
+   std::optional<Glyph> glyphFor(Part part, const PartState& state) {
+      switch (part) {
+         case Part::CheckBox: {
+            Glyph glyph{.box = true, .radius = 2.5f, .strokeWidth = 1.3f};
+            if (state.checked) glyph.stroke = {{3.4f, 6.8f}, {5.4f, 8.8f}, {9.7f, 4.5f}};
+            return glyph;
+         }
+         case Part::TreeExpander:
+            if (state.checked) return Glyph{.stroke = {{4.5f, 6.5f}, {7.5f, 9.5f}, {10.5f, 6.5f}}, .strokeWidth = 1.25f};
+            return Glyph{.stroke = {{6.5f, 5.5f}, {9.5f, 8.5f}, {6.5f, 11.5f}}, .strokeWidth = 1.25f};
+         case Part::HeaderSortArrow:
+            if (state.checked) return Glyph{.stroke = {{3.5f, 3.5f}, {6.5f, 0.6f}, {9.5f, 3.5f}}, .strokeWidth = 1.0f};
+            return Glyph{.stroke = {{3.5f, 1.5f}, {6.5f, 4.4f}, {9.5f, 1.5f}}, .strokeWidth = 1.0f};
+         default:
+            return std::nullopt;
+      }
+   }
+
+   /// Draws a glyph at width x height, its colours taken from the part's 96-DPI bitmap. Edges are anti-aliased from
+   /// each pixel's distance to them.
+   NativeWin32::Pixels drawGlyph(const Glyph& glyph, const NativeWin32::Pixels& small, int width, int height) {
+      auto at = [&](int x, int y) -> ColorRGBA {
+         x = std::clamp(x, 0, small.width - 1);
+         y = std::clamp(y, 0, small.height - 1);
+         auto p = &small.rgba[(size_t)(y * small.width + x) * 4];
+         return {p[0], p[1], p[2], p[3]};
+      };
+      auto distance = [](ColorRGBA a, ColorRGBA b){return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b);};
+      //the colours: a box's edge and inside; the stroke's, from the pixel that stands out most from what's under it
+      ColorRGBA edge = at(small.width / 2, 0), inside = at(2, small.height / 2), ink = {0, 0, 0, 0};
+      int best = -1;
+      for (int y = 0; y < small.height; y++) {
+         for (int x = 0; x < small.width; x++) {
+            auto c = at(x, y);
+            //a box's tick is inside its border; a lone stroke is its most opaque pixel
+            int score = glyph.box ? (x >= 3 && y >= 3 && x < small.width - 3 && y < small.height - 3 && c.a > 200 ? distance(c, inside) : -1) : c.a;
+            if (score > best) {best = score; ink = c;}
+         }
+      }
+      if (!glyph.box) ink.a = std::max<uint8_t>(ink.a, 160); //its most opaque pixel is still only part-covered
+
+      const float sx = (float)width / small.width, sy = (float)height / small.height, scale = std::min(sx, sy);
+      std::vector<float> out((size_t)width * height * 4, 0); //premultiplied
+      auto over = [&](size_t i, ColorRGBA c, float coverage){
+         float a = std::clamp(coverage, 0.0f, 1.0f) * c.a / 255.0f;
+         if (a <= 0) return;
+         float* p = &out[i * 4];
+         p[0] = c.r / 255.0f * a + p[0] * (1 - a);
+         p[1] = c.g / 255.0f * a + p[1] * (1 - a);
+         p[2] = c.b / 255.0f * a + p[2] * (1 - a);
+         p[3] = a + p[3] * (1 - a);
+      };
+      //how far a point is outside the box (negative inside), and from the stroke's centre line
+      const float radius = glyph.radius * scale;
+      auto boxDistance = [&](float x, float y){
+         float qx = std::abs(x - width / 2.0f) - width / 2.0f + radius, qy = std::abs(y - height / 2.0f) - height / 2.0f + radius;
+         return std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f)) + std::min(std::max(qx, qy), 0.0f) - radius;
+      };
+      auto strokeDistance = [&](float x, float y){
+         float nearest = 1e9f;
+         for (size_t i = 0; i + 1 < glyph.stroke.size(); i++) {
+            float ax = glyph.stroke[i].x * sx, ay = glyph.stroke[i].y * sy, bx = glyph.stroke[i + 1].x * sx, by = glyph.stroke[i + 1].y * sy;
+            float dx = bx - ax, dy = by - ay;
+            float t = std::clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+            nearest = std::min(nearest, std::hypot(x - ax - t * dx, y - ay - t * dy));
+         }
+         return nearest;
+      };
+      const bool bordered = glyph.box && distance(edge, inside) > 30;
+      const float border = std::max(1.0f, std::floor(scale + 0.25f));
+      const float halfStroke = glyph.strokeWidth * scale / 2;
+      for (int y = 0; y < height; y++) {
+         for (int x = 0; x < width; x++) {
+            size_t i = (size_t)(y * width + x);
+            float px = x + 0.5f, py = y + 0.5f;
+            if (glyph.box) {
+               float d = boxDistance(px, py);
+               if (bordered) {
+                  over(i, edge, 0.5f - d);
+                  over(i, inside, 0.5f - (d + border));
+               } else over(i, inside, 0.5f - d);
+            }
+            if (!glyph.stroke.empty()) over(i, ink, 0.5f - (strokeDistance(px, py) - halfStroke));
+         }
+      }
+      NativeWin32::Pixels pixels;
+      pixels.width = width;
+      pixels.height = height;
+      pixels.rgba.resize(out.size());
+      for (size_t i = 0; i < (size_t)width * height; i++) {
+         float a = out[i * 4 + 3];
+         for (int c = 0; c < 3; c++) pixels.rgba[i * 4 + c] = (uint8_t)std::lround(a > 0 ? std::clamp(out[i * 4 + c] / a, 0.0f, 1.0f) * 255 : 0);
+         pixels.rgba[i * 4 + 3] = (uint8_t)std::lround(a * 255);
+      }
+      return pixels;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -42,7 +150,7 @@ struct NativeWindowsTheme::Cache {
       auto it = textures.find(key);
       if (it != textures.end()) return it->second.get();
       if (textures.size() >= MAX_ENTRIES) textures.clear();
-      auto pixels = NativeWin32::paintPart(part, state, w, h, dpi);
+      auto pixels = ownGlyph(part, state, dpi) ? glyphPixels(part, state, w, h) : NativeWin32::paintPart(part, state, w, h, dpi);
       std::unique_ptr<ReyTexture> texture;
       if (!pixels.empty()) {
          texture = std::make_unique<ReyTexture>(Size<int>(w, h), ColorRGBA(0, 0, 0, 0));
@@ -55,8 +163,35 @@ struct NativeWindowsTheme::Cache {
       auto it = naturalSizes.find(key);
       if (it != naturalSizes.end()) return it->second;
       int w = 0, h = 0;
-      if (!NativeWin32::naturalSize(part, state, dpi, w, h)) w = h = 0;
+      if (ownGlyph(part, state, dpi)) {
+         //the 96-DPI size, scaled: a part the theme doesn't scale at all (sort arrows) grows with the rest
+         NativeWin32::naturalSize(part, state, 96, w, h);
+         w = (int)std::lround(w * dpi / 96.0);
+         h = (int)std::lround(h * dpi / 96.0);
+      } else if (!NativeWin32::naturalSize(part, state, dpi, w, h)) w = h = 0;
       return naturalSizes[key] = {w, h};
+   }
+
+   std::unordered_map<uint64_t, bool> ownGlyphs; //by DPI, part and state
+   /// Whether we draw the part ourselves at the DPI: it's one we have a shape for, and the theme has no bitmap of
+   /// the size it should be (see NativeWin32::bitmapSize), so it would stretch a smaller one, or not scale it at all.
+   bool ownGlyph(Part part, const PartState& state, unsigned dpi) {
+      if (dpi <= 96 || !glyphFor(part, state)) return false;
+      uint64_t key = ((uint64_t)dpi << 16) | ((uint64_t)part << 8) | state.bits();
+      auto it = ownGlyphs.find(key);
+      if (it != ownGlyphs.end()) return it->second;
+      int w96 = 0, h96 = 0, bw = 0, bh = 0;
+      bool own = NativeWin32::naturalSize(part, state, 96, w96, h96) && NativeWin32::bitmapSize(part, state, dpi, bw, bh)
+                 && (bw < std::lround(w96 * dpi / 96.0) || bh < std::lround(h96 * dpi / 96.0));
+      return ownGlyphs[key] = own;
+   }
+   /// the part drawn from its shape, coloured from its 96-DPI bitmap
+   NativeWin32::Pixels glyphPixels(Part part, const PartState& state, int w, int h) {
+      int w96 = 0, h96 = 0;
+      if (!NativeWin32::naturalSize(part, state, 96, w96, h96)) return {};
+      auto small = NativeWin32::paintPart(part, state, w96, h96, 96);
+      if (small.empty()) return {};
+      return drawGlyph(glyphFor(part, state).value(), small, w, h);
    }
    bool hasPart(Part part) {
       auto it = has.find((int)part);
