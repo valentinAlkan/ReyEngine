@@ -21,7 +21,8 @@ namespace ReyEngine{
       if constexpr (std::is_same_v<Internal::Tree::TypeNode*, N>) {
          return Internal::Tree::_make_child<T>(parent, Internal::Tree::resolveChildName(parent, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
       } else {
-         return Internal::Tree::_make_child<T>(parent->getChildInsertionNode(), Internal::Tree::resolveChildName(parent->getNode(), instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
+         auto insertion = parent->getChildInsertionNode();
+         return Internal::Tree::_make_child<T>(insertion, Internal::Tree::resolveChildName(insertion, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
       }
    }
 
@@ -64,13 +65,16 @@ namespace ReyEngine{
          [[nodiscard]] auto getChild(const std::string& name){return _node ? _node->getChild(name) : std::nullopt;}
          [[nodiscard]] auto findChild(const std::string& searchTerm){return _node ? _node->findChild(searchTerm) : std::nullopt;}
 
-         //create a child of this object - the parent is inferred to be this object's node
+         //create a child of this object - it goes where make_child(this, ...) would put it: this object's
+         // getChildInsertionNode() (a ScrollArea's scrolling content, say), which is this object's own node
+         // unless it says otherwise. To add to the node itself, pass getNode().
          //instanceName defaults to the type's own name (T::TYPE_NAME) if not supplied, disambiguated
          // with _0, _1, _2... against existing siblings if that name is already taken
          template<typename T, typename... Args>
          std::shared_ptr<T> make_child(std::string_view instanceName = {}, Args&&... args){
             if (!_node) throw std::runtime_error("make_child called on an object with no node (called from a constructor? Use _init() or __on_made() instead)");
-            return Internal::Tree::_make_child<T>(_node, Internal::Tree::resolveChildName(_node, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
+            auto insertion = getChildInsertionNode();
+            return Internal::Tree::_make_child<T>(insertion, Internal::Tree::resolveChildName(insertion, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
          }
          //explicit-parent form. This member hides the free function ReyEngine::make_child inside
          // member functions of derived types, so it must accept the same arguments.
@@ -83,7 +87,8 @@ namespace ReyEngine{
             if constexpr (std::is_same_v<Internal::Tree::TypeNode*, N>) {
                return Internal::Tree::_make_child<T>(parent, Internal::Tree::resolveChildName(parent, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
             } else {
-               return Internal::Tree::_make_child<T>(parent->getChildInsertionNode(), Internal::Tree::resolveChildName(parent->getNode(), instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
+               auto insertion = parent->getChildInsertionNode();
+               return Internal::Tree::_make_child<T>(insertion, Internal::Tree::resolveChildName(insertion, instanceName, T::TYPE_NAME), std::forward<Args>(args)...);
             }
          }
 

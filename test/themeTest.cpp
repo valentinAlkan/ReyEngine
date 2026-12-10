@@ -195,7 +195,7 @@ int main(int argc, char** argv) {
    fileMenu->push_back("this", "is", "some", "items");
 
    auto scrollArea = vlayoutl->make_child<ScrollArea>("scrollArea");
-   auto themeExplorer = make_child<ThemeExplorer>(scrollArea, "themeExplorer"); //the free make_child puts it in the scrolled content
+   auto themeExplorer = scrollArea->make_child<ThemeExplorer>("themeExplorer");
    auto colorPicker = vlayoutl->make_child<ColorPicker>("colorPicker");
 
 
@@ -224,7 +224,7 @@ int main(int argc, char** argv) {
    //a scroll area with content too big both ways, for both scroll bars and their corner
    auto bothWaysScroll = make_child<ScrollArea>(vlayoutm1, "bothWaysScroll");
    bothWaysScroll->setMaxHeight(200);
-   auto bigButton = make_child<PushButton>(bothWaysScroll, "bigButton", "Content bigger than its scroll area");
+   auto bigButton = bothWaysScroll->make_child<PushButton>("bigButton", "Content bigger than its scroll area");
    bigButton->setRect(10, 10, 700, 400);
 
    //extra functionality for widgets
