@@ -167,6 +167,7 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/ConvexHull3D.cpp
     src/physics3d/RigidBodies3D.cpp
     src/physics3d/Structure3D.cpp
+    src/physics3d/NavGrid3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -184,6 +185,7 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/ConvexHull3D.cpp src/physics3d/ConvexHull3D.h
     src/physics3d/RigidBodies3D.cpp src/physics3d/RigidBodies3D.h
     src/physics3d/Structure3D.cpp src/physics3d/Structure3D.h
+    src/physics3d/NavGrid3D.cpp src/physics3d/NavGrid3D.h
     src/math/ReyMath3D.h
 )
 
@@ -478,6 +480,9 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyDebris3DTest test/unit/debris3dTest.cpp)
     target_link_libraries(ReyDebris3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyDebris3DTest COMMAND ReyDebris3DTest)
+    add_executable(ReyNavGrid3DTest test/unit/navGrid3dTest.cpp)
+    target_link_libraries(ReyNavGrid3DTest PRIVATE ReyEngineComponentPhysics3D)
+    add_test(NAME ReyNavGrid3DTest COMMAND ReyNavGrid3DTest)
     add_executable(ReyDestructible3DTest test/unit/destructible3dTest.cpp)
     target_link_libraries(ReyDestructible3DTest PRIVATE ReyEngineComponentPhysics3D)
     target_compile_options(ReyDestructible3DTest PRIVATE -ffp-contract=off)

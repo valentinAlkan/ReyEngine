@@ -1,0 +1,75 @@
+#pragma once
+#include <array>
+#include <optional>
+#include <vector>
+#include "PhysicsWorld3D.h"
+
+namespace ReyEngine::Physics3D {
+   /// what walks the grid: how big it is and what it can climb
+   struct NavSettings {
+      float cell = 0.4f;             //metres across a cell
+      float radius = 0.4f;           //the walker's
+      float height = 1.8f;
+      float stepHeight = 0.45f;      //it steps up and down this much (no more: it doesn't jump, or drop off ledges)
+      float maxSlopeDegrees = 46;
+      uint32_t mask = ALL_LAYERS;    //what's solid to it
+      Aabb bounds;                   //where to map (empty: all the world's static colliders)
+   };
+
+   /// A cell of the grid: a column (x and z) and which floor in it, from the top.
+   using NavCell = uint32_t;
+   constexpr NavCell NO_CELL = 0xffffffff;
+
+   /// Where a body can walk in a PhysicsWorld3D, mapped as a grid of columns, each with the floors in it a body stands on
+   /// with room to (so ground under a crate's top is mapped, the crate's top too, and a bridge's deck and what's under
+   /// it), and paths over it (A*, then pulled straight where it can walk straight). A floor is where a column enters a
+   /// solid from open air, through a face flat enough, with the body's height clear above, and nothing within its
+   /// radius above a step's height. Cells next to each other connect if their floors are within a step.
+   ///
+   /// Deterministic (the same world gives the same grid and paths). Remapped where it's told the world's changed.
+   class NavGrid3D {
+   public:
+      static constexpr size_t MAX_FLOORS = 4;    //in a column
+      NavGrid3D(const PhysicsWorld3D& world, const NavSettings& settings = {});
+      /// map it all again, or the columns within a region (where the world's changed)
+      void rebuild();
+      void rebuild(const Aabb& region);
+
+      [[nodiscard]] const NavSettings& getSettings() const {return _settings;}
+      [[nodiscard]] size_t columnsX() const {return _nx;}
+      [[nodiscard]] size_t columnsZ() const {return _nz;}
+      [[nodiscard]] size_t walkableCount() const;
+      /// a cell's floor: the middle of its column, at the floor's height
+      [[nodiscard]] V3 floorOf(NavCell cell) const;
+      /// the cell a body standing at feet is on: its column's floor nearest under the feet (within a step either way)
+      [[nodiscard]] NavCell cellAt(const V3& feet) const;
+      /// the walkable cell nearest a point (no further than maxDistance across), if any
+      [[nodiscard]] NavCell nearest(const V3& p, float maxDistance) const;
+      /// the cells next to one, that it can be walked to from (up to 8)
+      void neighbours(NavCell cell, std::vector<NavCell>& out) const;
+      /// whether a body can walk straight from one point to the other, keeping to the grid
+      [[nodiscard]] bool walkableLine(const V3& from, const V3& to) const;
+      /// A way from one point to another (feet positions, from's first, to's last, corners between), walking: none if
+      /// either's off the grid or there's no way (searching no more than maxCells cells).
+      [[nodiscard]] std::optional<std::vector<V3>> path(const V3& from, const V3& to, size_t maxCells = 40000) const;
+   private:
+      struct Column {
+         uint8_t count = 0;
+         std::array<float, MAX_FLOORS> y{};    //from the top
+      };
+      void buildColumn(size_t x, size_t z);
+      [[nodiscard]] NavCell cellOf(size_t x, size_t z, size_t floor) const {return (NavCell)((z * _nx + x) * MAX_FLOORS + floor);}
+      [[nodiscard]] float yOf(NavCell cell) const {return _columns[cell / MAX_FLOORS].y[cell % MAX_FLOORS];}
+      [[nodiscard]] bool exists(NavCell cell) const {return cell != NO_CELL && cell / MAX_FLOORS < _columns.size() && cell % MAX_FLOORS < _columns[cell / MAX_FLOORS].count;}
+      /// the floor in a column within a step of a height (the nearest), if any
+      [[nodiscard]] NavCell floorNear(long x, long z, float y, float within) const;
+      [[nodiscard]] bool columnOf(const V3& p, long& x, long& z) const;
+
+      const PhysicsWorld3D& _world;
+      NavSettings _settings;
+      Aabb _area;
+      size_t _nx = 0, _nz = 0;
+      float _walkableY;
+      std::vector<Column> _columns;
+   };
+}
