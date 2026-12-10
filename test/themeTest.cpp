@@ -11,6 +11,7 @@
 #include "TabContainer.h"
 #include "Group.h"
 #include "RichTextEditor.h"
+#include "FileBrowser.h"
 #include "NativeTheme.h"
 #include "TestHarness.h"
 
@@ -199,7 +200,7 @@ int main(int argc, char** argv) {
    //add each widget type
    auto menuBar = make_child<MenuBar>(vlayoutm1, "menubar");
    auto fileMenu = menuBar->createDropDown("File");
-   fileMenu->push_back("this", "is", "some", "items");
+   fileMenu->push_back("Open file...", "this", "is", "some", "items");
    auto editMenu = menuBar->createDropDown("Edit");
    editMenu->push_back("Undo", "Redo", "Cut", "Copy", "Paste");
 
@@ -324,6 +325,21 @@ int main(int argc, char** argv) {
    populate->subscribe<PushButton::ButtonPressEvent>(populate, work);
 
 
+
+   //the file browser, opened from File > Open file...: made last so it draws over everything, and modal while open
+   auto fileBrowser = make_child<FileBrowser>(root, "fileBrowser");
+   auto placeFileBrowser = [fileBrowser, root](){
+      Size<float> size = {std::min(900.0f, root->getWidth() - 40), std::min(640.0f, root->getHeight() - 40)};
+      fileBrowser->setRect({(root->getWidth() - size.x) / 2, (root->getHeight() - size.y) / 2, size.x, size.y});
+   };
+   fileBrowser->subscribe<DropDownMenu::EventItemSelected>(fileMenu, [fileBrowser, placeFileBrowser](const DropDownMenu::EventItemSelected& e){
+      if (e.item->getText() != "Open file...") return;
+      placeFileBrowser();
+      fileBrowser->open();
+   });
+   fileBrowser->subscribe<FileBrowser::EventOk>(fileBrowser, [](const FileBrowser::EventOk& e){
+      if (auto path = e.getPath()) Logger::info() << "File browser: chose " << path->str() << endl;
+   });
 
    // replays (F9 saves one), and with --test-port a test port, with "theme" to read and set the colors
    if (auto server = TestHarness::setup(window, testOptions, "themeTest")) {
