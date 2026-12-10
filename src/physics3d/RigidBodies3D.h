@@ -19,6 +19,7 @@ namespace ReyEngine::Physics3D {
       V3 velocity;                     //metres a second
       V3 angularVelocity;              //radians a second, about a world axis through its centre of mass
       uint64_t tag = 0;                //anything the game likes
+      bool turns = true;               //false: it never turns, however it's pushed (it only falls and slides)
    };
 
    /// a body, as it is

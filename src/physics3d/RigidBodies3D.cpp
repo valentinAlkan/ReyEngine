@@ -65,7 +65,7 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
    for (const auto& part : def.parts) body.parts.push_back(part.transformed(Mat3(), center * -1.f));
    body.mass = volume * def.density;
    body.invMass = 1 / body.mass;
-   body.invInertia = inertia.inverse().value_or(Mat3::zero());
+   body.invInertia = def.turns ? inertia.inverse().value_or(Mat3::zero()) : Mat3::zero();
    body.position = center;
    body.velocity = def.velocity;
    body.angularVelocity = def.angularVelocity;

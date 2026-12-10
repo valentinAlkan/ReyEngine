@@ -440,6 +440,18 @@ int main(){
       const RigidBody3D* b = bodies.find(id);
       CHECK(b->asleep && near(b->bounds.lo.y, 1, 0.01) && near(height(*b), 0.1, 0.005));
    }
+   {  // one that doesn't turn: dropped half over a ledge, it lands there, as it was, rather than tipping off
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 4));
+      world.addStaticBox(Aabb{{-4, 0, -2}, {0, 1, 2}});
+      RigidBodies3D bodies(&world);
+      BodyDef def = boxAt({0.1f, 1.8f, 0}, {0.3f, 0.3f, 0.3f});
+      def.turns = false;
+      const BodyId id = bodies.add(def);
+      run(bodies, 2);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b->asleep && near(b->position.y, 1.3, 0.01) && near(b->position.x, 0.1, 0.01) && tilt(*b) < 1e-4f);
+   }
    {  // the same steps twice give the same bits: a heap of turned boxes, tumbling on each other
       auto heap = []{
          PhysicsWorld3D world;
