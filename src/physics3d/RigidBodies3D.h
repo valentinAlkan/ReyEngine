@@ -23,6 +23,7 @@ namespace ReyEngine::Physics3D {
       /// Moved by the game (moveKinematic), not by what it meets: it pushes the bodies it touches, as hard as need be,
       /// and nothing pushes it. It doesn't fall, or meet the static world or other kinematic bodies.
       bool kinematic = false;
+      uint32_t group = 0;              //bodies of the same group (not 0) pass through each other
    };
 
    /// a body, as it is
@@ -39,6 +40,7 @@ namespace ReyEngine::Physics3D {
       bool asleep = false;             //(a kinematic one: not moved this step)
       float stillFor = 0;              //seconds it's been nearly still
       bool kinematic = false;
+      uint32_t group = 0;
       V3 addedAt;                      //its centre of mass, as it was added
       V3 targetPosition;               //kinematic: where it's to be after this step
       Quat targetOrientation;
@@ -115,6 +117,8 @@ namespace ReyEngine::Physics3D {
       /// an impulse (newton seconds) at a point of it, in the world (it wakes)
       bool applyImpulse(BodyId id, const V3& impulse, const V3& at);
       void wake(BodyId id);
+      /// put in another group (0: none): from now it meets what it passed through, and passes through the rest of that group
+      bool setGroup(BodyId id, uint32_t group);
       /// A kinematic body moved: its parts, as they were added, turned by rotation and then moved by translation, by the
       /// end of the next step, dt seconds on (its velocity on the way is what the bodies it meets feel). dt 0: put there
       /// at once, still. Not moved before a step, it stays put, still.

@@ -567,6 +567,24 @@ int main(){
       bodies.step(DT);
       CHECK(bodies.contacts().empty());
    }
+   {  // groups: a box in a kinematic one's group falls through it; out of the group, it lands on it
+      RigidBodies3D bodies;
+      BodyDef shelf = boxAt({0, 0, 0}, {2, 0.1f, 2});
+      shelf.kinematic = true;
+      shelf.group = 7;
+      bodies.add(shelf);
+      BodyDef a = boxAt({-1, 1, 0}, {0.2f, 0.2f, 0.2f}), b = boxAt({1, 1, 0}, {0.2f, 0.2f, 0.2f});
+      a.group = 7;
+      const BodyId ia = bodies.add(a), ib = bodies.add(b);
+      run(bodies, 1);
+      CHECK(bodies.find(ia)->position.y < -1 && near(bodies.find(ib)->position.y, 0.3f, 0.01f));
+      // the one fallen through, put back over it out of the group, lands
+      bodies.setGroup(ia, 0);
+      BodyDef again = boxAt({-1, 1, 0}, {0.2f, 0.2f, 0.2f});
+      const BodyId ic = bodies.add(again);
+      run(bodies, 1);
+      CHECK(near(bodies.find(ic)->position.y, 0.3f, 0.01f));
+   }
    {  // two hundred boxes falling into a pile: how long a step takes, and they settle
       PhysicsWorld3D world;
       world.addStaticMesh(tiledFloor(10, 2));

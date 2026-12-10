@@ -68,6 +68,7 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
    body.invInertia = def.turns && !def.kinematic ? inertia.inverse().value_or(Mat3::zero()) : Mat3::zero();
    body.position = center;
    body.kinematic = def.kinematic;
+   body.group = def.group;
    body.addedAt = center;
    body.targetPosition = center;
    body.asleep = def.kinematic; //(still, till it's moved)
@@ -137,6 +138,15 @@ bool RigidBodies3D::setVelocity(BodyId id, const V3& velocity, const V3& angular
    if (i < 0) return false;
    _bodies[(size_t)i].velocity = velocity;
    _bodies[(size_t)i].angularVelocity = angularVelocity;
+   wakeAt((size_t)i);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::setGroup(BodyId id, uint32_t group) {
+   const int i = indexOf(id);
+   if (i < 0) return false;
+   _bodies[(size_t)i].group = group;
    wakeAt((size_t)i);
    return true;
 }
@@ -256,7 +266,7 @@ void RigidBodies3D::findContacts(float dt) {
          const RigidBody3D& y = _bodies[order[oj]];
          const float reach = reachX + lookahead(y, dt);
          if (y.bounds.lo.x > x.bounds.hi.x + reach) break;
-         if ((x.asleep && y.asleep) || (x.kinematic && y.kinematic)) continue;
+         if ((x.asleep && y.asleep) || (x.kinematic && y.kinematic) || (x.group && x.group == y.group)) continue;
          if (!x.bounds.grown(reach).overlaps(y.bounds)) continue;
          pairs.push_back({std::min(order[oi], order[oj]), std::max(order[oi], order[oj])});
       }
