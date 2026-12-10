@@ -20,6 +20,9 @@ namespace ReyEngine::Physics3D {
       V3 angularVelocity;              //radians a second, about a world axis through its centre of mass
       uint64_t tag = 0;                //anything the game likes
       bool turns = true;               //false: it never turns, however it's pushed (it only falls and slides)
+      /// Moved by the game (moveKinematic), not by what it meets: it pushes the bodies it touches, as hard as need be,
+      /// and nothing pushes it. It doesn't fall, or meet the static world or other kinematic bodies.
+      bool kinematic = false;
    };
 
    /// a body, as it is
@@ -33,8 +36,12 @@ namespace ReyEngine::Physics3D {
       Quat orientation;
       V3 velocity, angularVelocity;
       float friction = 0.6f, restitution = 0.1f;
-      bool asleep = false;
+      bool asleep = false;             //(a kinematic one: not moved this step)
       float stillFor = 0;              //seconds it's been nearly still
+      bool kinematic = false;
+      V3 addedAt;                      //its centre of mass, as it was added
+      V3 targetPosition;               //kinematic: where it's to be after this step
+      Quat targetOrientation;
       // from the above, kept up to date by the world
       Mat3 rotation;
       Mat3 invInertiaWorld = Mat3::zero();
@@ -108,6 +115,10 @@ namespace ReyEngine::Physics3D {
       /// an impulse (newton seconds) at a point of it, in the world (it wakes)
       bool applyImpulse(BodyId id, const V3& impulse, const V3& at);
       void wake(BodyId id);
+      /// A kinematic body moved: its parts, as they were added, turned by rotation and then moved by translation, by the
+      /// end of the next step, dt seconds on (its velocity on the way is what the bodies it meets feel). dt 0: put there
+      /// at once, still. Not moved before a step, it stays put, still.
+      bool moveKinematic(BodyId id, const Mat3& rotation, const V3& translation, float dt);
       /// every body in or touching a box: as when the static world's changed there
       void wake(const Aabb& region);
 

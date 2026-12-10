@@ -474,6 +474,99 @@ int main(){
       for (float v : a) fine &= std::isfinite(v);
       CHECK(fine);
    }
+   {  // a quaternion from its matrix: the same rotation back
+      for (int i = 0; i < 24; i++) {
+         const Quat q = Quat::axisAngle(V3(1, (float)i - 5, 2 - (float)(i % 3)).normalize().value(), 0.27f * (float)i - 3);
+         const Quat back = Quat::fromMatrix(q.matrix());
+         const float same = std::fabs(q.w * back.w + q.x * back.x + q.y * back.y + q.z * back.z); //(q and -q are one rotation)
+         CHECK(near(same, 1, 1e-5));
+      }
+   }
+   {  // a capsule's hull: closed, round its line, a little smaller than the capsule (it's cut in), and a ball with no line
+      const V3 a(1, 2, 3), b(1, 3, 3);
+      const auto c = ConvexHull3D::capsule(a, b, 0.2f);
+      CHECK(c.has_value());
+      if (c) {
+         const float capsule = PI * 0.04f * 1 + 4.f / 3 * PI * 0.008f;
+         CHECK(c->volume() < capsule && c->volume() > 0.8f * capsule);
+         CHECK(c->contains(a) && c->contains(b) && c->contains((a + b) * 0.5f));
+         CHECK(c->contains(a - V3(0, 0.12f, 0)) && !c->contains(a - V3(0, 0.15f, 0)));
+         CHECK(!c->contains((a + b) * 0.5f + V3(0.21f, 0, 0)));
+         CHECK(near(c->centroid().y, 2.5f, 1e-4));
+      }
+      const auto ball = ConvexHull3D::capsule(a, a, 0.1f);
+      CHECK(ball.has_value() && ball->contains(a));
+      CHECK(!ConvexHull3D::capsule(a, b, 0).has_value());
+   }
+   {  // kinematic: moved where it's sent and nowhere else; doesn't fall, or meet the floor; pushes, and isn't pushed
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(10, 2));
+      RigidBodies3D bodies(&world);
+      BodyDef paddle = boxAt({0, 0.5f, 0}, {0.1f, 0.5f, 0.5f});
+      paddle.kinematic = true;
+      const BodyId k = bodies.add(paddle);
+      const BodyId box = bodies.add(boxAt({1, 0.25f, 0}, {0.25f, 0.25f, 0.25f}));
+      run(bodies, 1); //(the box lands and sleeps; the paddle's still, and stays put, half in the floor or not)
+      CHECK(bodies.find(box)->asleep);
+      CHECK(near(bodies.find(k)->position.y, 0.5f, 1e-6) && bodies.find(k)->asleep);
+      // swung to the box, and through where it was, at 3 metres a second
+      for (int i = 1; i <= 120; i++) {
+         const float x = std::min(3.f * DT * (float)i, 2.f);
+         bodies.moveKinematic(k, {}, {x, -0.1f, 0}, DT);
+         bodies.step(DT);
+      }
+      const RigidBody3D& p = *bodies.find(k);
+      CHECK(near(p.position.x, 2, 1e-5) && near(p.position.y, 0.4f, 1e-5) && near(p.position.z, 0, 1e-5));
+      CHECK(near(p.orientation.w, 1, 1e-6));
+      const RigidBody3D& hit = *bodies.find(box);
+      std::printf("knocked by the paddle: the box is at x %.2f\n", hit.position.x);
+      CHECK(hit.position.x > 2.1f); //(knocked on ahead, not passed through)
+      CHECK(hit.position.y > 0.2f && finite(hit));
+      // turned, the way it's told: a quarter turn about y, about the origin, over half a second
+      for (int i = 1; i <= 60; i++) {
+         bodies.moveKinematic(k, Quat::axisAngle({0, 1, 0}, PI / 2 * (float)i / 60).matrix(), {2, -0.1f, 0}, DT);
+         bodies.step(DT);
+      }
+      const RigidBody3D& turned = *bodies.find(k);
+      CHECK(near(turned.position.x, 2, 1e-4) && near(turned.position.z, 0, 1e-4));
+      CHECK(near(turned.bounds.hi.x - turned.bounds.lo.x, 1, 1e-3) && near(turned.bounds.hi.z - turned.bounds.lo.z, 0.2f, 1e-3));
+      // put somewhere at once: there, and still
+      bodies.moveKinematic(k, {}, {-5, 0, 0}, 0);
+      CHECK(near(bodies.find(k)->position.x, -5, 1e-6) && bodies.find(k)->velocity.magnitude() == 0);
+   }
+   {  // carried on a kinematic platform moving sideways (friction), and asleep on it while it's still, waking when it goes
+      PhysicsWorld3D world;
+      RigidBodies3D bodies(&world);
+      BodyDef platform = boxAt({0, -0.1f, 0}, {2, 0.1f, 2});
+      platform.kinematic = true;
+      const BodyId k = bodies.add(platform);
+      const BodyId box = bodies.add(boxAt({0, 0.25f, 0}, {0.25f, 0.25f, 0.25f}));
+      run(bodies, 1.5f);
+      CHECK(bodies.find(box)->asleep);
+      CHECK(near(bodies.find(box)->position.y, 0.25f, 0.01f));
+      int awake = 0;
+      for (int i = 0; i < 60; i++) {bodies.step(DT); awake += !bodies.find(box)->asleep;}
+      CHECK(awake == 0); //(a still platform doesn't wake what's on it)
+      for (int i = 1; i <= 240; i++) {
+         bodies.moveKinematic(k, {}, {std::min(0.5f * DT * (float)i, 1.f), 0, 0}, DT);
+         bodies.step(DT);
+      }
+      run(bodies, 1); //(still a sleep's time once it's stopped)
+      const RigidBody3D& b = *bodies.find(box);
+      std::printf("carried: the box is at x %.3f (the platform moved 1)\n", b.position.x);
+      CHECK(near(b.position.x, 1, 0.05f) && near(b.position.y, 0.25f, 0.01f));
+      CHECK(b.asleep);
+   }
+   {  // a body falling on a kinematic one doesn't sleep with it in an island, nor wake it: and two kinematics never meet
+      RigidBodies3D bodies;
+      BodyDef a = boxAt({0, 0, 0}, {1, 1, 1}), b = boxAt({0.5f, 0, 0}, {1, 1, 1});
+      a.kinematic = b.kinematic = true;
+      bodies.add(a);
+      bodies.add(b);
+      bodies.moveKinematic(1, {}, {0.01f, 0, 0}, DT);
+      bodies.step(DT);
+      CHECK(bodies.contacts().empty());
+   }
    {  // two hundred boxes falling into a pile: how long a step takes, and they settle
       PhysicsWorld3D world;
       world.addStaticMesh(tiledFloor(10, 2));

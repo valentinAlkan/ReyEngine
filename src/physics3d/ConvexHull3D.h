@@ -28,6 +28,9 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] static std::optional<ConvexHull3D> fromPolygons(const std::vector<std::vector<V3>>& polygons, float weld = 1e-5f);
       /// a box about a center, half its size along each axis
       [[nodiscard]] static ConvexHull3D box(const V3& halfExtents, const V3& center = {});
+      /// About as a capsule (a to b, radius round): a prism of so many sides round the line, its ends tapered in to
+      /// points of the line radius beyond them. None if a and b are the same point and the radius is nothing.
+      [[nodiscard]] static std::optional<ConvexHull3D> capsule(const V3& a, const V3& b, float radius, int sides = 8);
 
       /// moved: turned by rotation, then moved by translation
       [[nodiscard]] ConvexHull3D transformed(const Mat3& rotation, const V3& translation) const;

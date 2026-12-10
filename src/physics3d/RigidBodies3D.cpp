@@ -64,9 +64,13 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
    body.tag = def.tag;
    for (const auto& part : def.parts) body.parts.push_back(part.transformed(Mat3(), center * -1.f));
    body.mass = volume * def.density;
-   body.invMass = 1 / body.mass;
-   body.invInertia = def.turns ? inertia.inverse().value_or(Mat3::zero()) : Mat3::zero();
+   body.invMass = def.kinematic ? 0 : 1 / body.mass;
+   body.invInertia = def.turns && !def.kinematic ? inertia.inverse().value_or(Mat3::zero()) : Mat3::zero();
    body.position = center;
+   body.kinematic = def.kinematic;
+   body.addedAt = center;
+   body.targetPosition = center;
+   body.asleep = def.kinematic; //(still, till it's moved)
    body.velocity = def.velocity;
    body.angularVelocity = def.angularVelocity;
    body.friction = def.friction;
@@ -114,6 +118,7 @@ size_t RigidBodies3D::awakeCount() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void RigidBodies3D::wakeAt(size_t index) {
+   if (_bodies[index].kinematic) return; //(awake only while it's moved)
    _bodies[index].asleep = false;
    _bodies[index].stillFor = 0;
 }
@@ -133,6 +138,32 @@ bool RigidBodies3D::setVelocity(BodyId id, const V3& velocity, const V3& angular
    _bodies[(size_t)i].velocity = velocity;
    _bodies[(size_t)i].angularVelocity = angularVelocity;
    wakeAt((size_t)i);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::moveKinematic(BodyId id, const Mat3& rotation, const V3& translation, float dt) {
+   const int i = indexOf(id);
+   if (i < 0 || !_bodies[(size_t)i].kinematic) return false;
+   RigidBody3D& b = _bodies[(size_t)i];
+   b.targetPosition = rotation * b.addedAt + translation;
+   b.targetOrientation = Quat::fromMatrix(rotation);
+   if (!(dt > 0)) {
+      b.position = b.targetPosition;
+      b.orientation = b.targetOrientation;
+      b.velocity = b.angularVelocity = {};
+      b.asleep = true;
+      refresh(b);
+      return true;
+   }
+   // the velocities that take it there: the turn left to make, as an angle about an axis (the short way round)
+   b.velocity = (b.targetPosition - b.position) / dt;
+   Quat turn = b.targetOrientation * b.orientation.conjugate();
+   if (turn.w < 0) turn = {-turn.w, -turn.x, -turn.y, -turn.z};
+   const V3 axis(turn.x, turn.y, turn.z);
+   const float s = axis.magnitude();
+   b.angularVelocity = s > 1e-7f ? axis * (2 * DMath::atan2(s, turn.w) / s / dt) : V3();
+   b.asleep = b.velocity.dot(b.velocity) == 0 && b.angularVelocity.dot(b.angularVelocity) == 0;
    return true;
 }
 
@@ -157,7 +188,7 @@ void RigidBodies3D::step(float dt) {
    }
    const float linear = 1 / (1 + _settings.linearDamping * dt), angular = 1 / (1 + _settings.angularDamping * dt);
    for (RigidBody3D& b : _bodies) {
-      if (b.asleep) continue;
+      if (b.asleep || b.kinematic) continue;
       b.velocity = (b.velocity + _settings.gravity * dt) * linear;
       b.angularVelocity = b.angularVelocity * angular;
       const float spin = b.angularVelocity.magnitude();
@@ -168,6 +199,16 @@ void RigidBodies3D::step(float dt) {
    push();
    for (size_t i = 0; i < _bodies.size(); i++) {
       RigidBody3D& b = _bodies[i];
+      if (b.kinematic) {
+         // just where it was sent, and still till it's moved again
+         if (b.asleep) continue;
+         b.position = b.targetPosition;
+         b.orientation = b.targetOrientation;
+         b.velocity = b.angularVelocity = {};
+         b.asleep = true;
+         refresh(b);
+         continue;
+      }
       if (b.asleep) continue;
       b.position += (b.velocity + _pushVelocity[i]) * dt;
       b.orientation = b.orientation.integrated(b.angularVelocity + _pushSpin[i], dt);
@@ -215,7 +256,7 @@ void RigidBodies3D::findContacts(float dt) {
          const RigidBody3D& y = _bodies[order[oj]];
          const float reach = reachX + lookahead(y, dt);
          if (y.bounds.lo.x > x.bounds.hi.x + reach) break;
-         if (x.asleep && y.asleep) continue;
+         if ((x.asleep && y.asleep) || (x.kinematic && y.kinematic)) continue;
          if (!x.bounds.grown(reach).overlaps(y.bounds)) continue;
          pairs.push_back({std::min(order[oi], order[oj]), std::max(order[oi], order[oj])});
       }
@@ -235,8 +276,8 @@ void RigidBodies3D::findContacts(float dt) {
             }
          }
       }
-      // one asleep, touched by one awake: it wakes (and joins in from now)
-      if (touching && (x.asleep || y.asleep)) {
+      // one asleep, touched by one awake: it wakes (and joins in from now); a kinematic one, still, is only still
+      if (touching && ((x.asleep && !x.kinematic) || (y.asleep && !y.kinematic))) {
          wakeAt(pair.a);
          wakeAt(pair.b);
       }
@@ -246,7 +287,7 @@ void RigidBodies3D::findContacts(float dt) {
    if (!_statics) return;
    for (size_t i = 0; i < _bodies.size(); i++) {
       const RigidBody3D& b = _bodies[i];
-      if (b.asleep) continue;
+      if (b.asleep || b.kinematic) continue;
       const float reach = margin + lookahead(b, dt);
       _statics->trianglesIn(b.bounds.grown(reach), _triangles, _settings.staticMask);
       for (uint32_t t : _triangles) {
@@ -417,7 +458,7 @@ void RigidBodies3D::push() {
 void RigidBodies3D::sleep(float dt) {
    const float slow = _settings.sleepSpeed * _settings.sleepSpeed;
    for (RigidBody3D& b : _bodies) {
-      if (b.asleep) continue;
+      if (b.asleep || b.kinematic) continue;
       const bool still = b.velocity.dot(b.velocity) < slow && b.angularVelocity.dot(b.angularVelocity) < slow;
       b.stillFor = still ? b.stillFor + dt : 0;
    }
@@ -429,17 +470,18 @@ void RigidBodies3D::sleep(float dt) {
       return i;
    };
    for (const Manifold& m : _manifolds) {
-      if (m.a < 0) continue;
+      // (the static world, and kinematic bodies, hold an island up, but don't join islands together)
+      if (m.a < 0 || _bodies[(size_t)m.a].kinematic || _bodies[(size_t)m.b].kinematic) continue;
       const size_t ra = root((size_t)m.a), rb = root((size_t)m.b);
       if (ra != rb) parent[std::max(ra, rb)] = std::min(ra, rb);
    }
    std::vector<char> restless(_bodies.size(), 0);
    for (size_t i = 0; i < _bodies.size(); i++) {
-      if (!_bodies[i].asleep && _bodies[i].stillFor < _settings.sleepTime) restless[root(i)] = 1;
+      if (!_bodies[i].kinematic && !_bodies[i].asleep && _bodies[i].stillFor < _settings.sleepTime) restless[root(i)] = 1;
    }
    for (size_t i = 0; i < _bodies.size(); i++) {
       RigidBody3D& b = _bodies[i];
-      if (b.asleep || restless[root(i)]) continue;
+      if (b.asleep || b.kinematic || restless[root(i)]) continue;
       b.asleep = true;
       b.velocity = {};
       b.angularVelocity = {};

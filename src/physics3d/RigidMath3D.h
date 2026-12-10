@@ -43,6 +43,25 @@ namespace ReyEngine::Physics3D {
          const float s = DMath::sin(radians / 2);
          return {DMath::cos(radians / 2), axis.x * s, axis.y * s, axis.z * s};
       }
+      /// the rotation a rotation matrix makes (its rows at right angles, unit, right handed)
+      [[nodiscard]] static Quat fromMatrix(const Mat3& m){
+         const float trace = m.r0.x + m.r1.y + m.r2.z;
+         Quat q;
+         if (trace > 0) {
+            const float s = std::sqrt(trace + 1) * 2;
+            q = {s / 4, (m.r2.y - m.r1.z) / s, (m.r0.z - m.r2.x) / s, (m.r1.x - m.r0.y) / s};
+         } else if (m.r0.x > m.r1.y && m.r0.x > m.r2.z) {
+            const float s = std::sqrt(1 + m.r0.x - m.r1.y - m.r2.z) * 2;
+            q = {(m.r2.y - m.r1.z) / s, s / 4, (m.r0.y + m.r1.x) / s, (m.r0.z + m.r2.x) / s};
+         } else if (m.r1.y > m.r2.z) {
+            const float s = std::sqrt(1 + m.r1.y - m.r0.x - m.r2.z) * 2;
+            q = {(m.r0.z - m.r2.x) / s, (m.r0.y + m.r1.x) / s, s / 4, (m.r1.z + m.r2.y) / s};
+         } else {
+            const float s = std::sqrt(1 + m.r2.z - m.r0.x - m.r1.y) * 2;
+            q = {(m.r1.x - m.r0.y) / s, (m.r0.z + m.r2.x) / s, (m.r1.z + m.r2.y) / s, s / 4};
+         }
+         return q.normalized();
+      }
       [[nodiscard]] Quat operator*(const Quat& o) const {
          return {w * o.w - x * o.x - y * o.y - z * o.z,
                  w * o.x + x * o.w + y * o.z - z * o.y,

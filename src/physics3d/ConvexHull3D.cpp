@@ -1,4 +1,5 @@
 #include "ConvexHull3D.h"
+#include <numbers>
 #include <algorithm>
 #include <limits>
 
@@ -259,6 +260,37 @@ ConvexHull3D ConvexHull3D::box(const V3& e, const V3& c) {
       {at(-1, -1, -1), at(-1, 1, -1), at(1, 1, -1), at(1, -1, -1)},
    };
    return *fromPolygons(polygons, 0);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<ConvexHull3D> ConvexHull3D::capsule(const V3& a, const V3& b, float radius, int sides) {
+   if (!(radius > 0) || sides < 3) return {};
+   const V3 along = b - a;
+   const V3 axis = along.normalize().value_or(V3(0, 1, 0));
+   const V3 u = (std::fabs(axis.y) < 0.9f ? axis.cross(V3(0, 1, 0)) : axis.cross(V3(1, 0, 0))).normalize().value_or(V3(1, 0, 0));
+   const V3 v = axis.cross(u);
+   // rings, end to end: the taper in at a, round a, round b, the taper in at b (each a smaller circle, nearer the tip)
+   constexpr float TAPER = 0.7f;
+   const std::array<std::pair<V3, float>, 4> rings{{{a - axis * (radius * TAPER), radius * TAPER}, {a, radius}, {b, radius}, {b + axis * (radius * TAPER), radius * TAPER}}};
+   std::vector<std::vector<V3>> ring(4);
+   for (size_t r = 0; r < 4; r++) {
+      for (int k = 0; k < sides; k++) {
+         const float angle = 2 * std::numbers::pi_v<float> * (float)k / (float)sides;
+         ring[r].push_back(rings[r].first + u * (rings[r].second * DMath::cos(angle)) + v * (rings[r].second * DMath::sin(angle)));
+      }
+   }
+   std::vector<std::vector<V3>> polygons;
+   // the ends: counterclockwise seen from outside (from beyond each tip)
+   polygons.push_back(std::vector<V3>(ring[0].rbegin(), ring[0].rend()));
+   polygons.push_back(ring[3]);
+   for (size_t r = 0; r + 1 < 4; r++) {
+      if (r == 1 && !(along.magnitude() > 1e-6f)) continue; //(a ball: no middle)
+      for (int k = 0; k < sides; k++) {
+         const int n = (k + 1) % sides;
+         polygons.push_back({ring[r][(size_t)k], ring[r][(size_t)n], ring[r + 1][(size_t)n], ring[r + 1][(size_t)k]});
+      }
+   }
+   return fromPolygons(polygons);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
