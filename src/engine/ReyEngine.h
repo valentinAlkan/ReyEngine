@@ -1860,6 +1860,15 @@ namespace ReyEngine {
       Transform3D(const Vec3<float>& position, const Quaternion& rotation, const Vec3<float>& scale)
       : Transform<3>(MatrixMultiply(MatrixMultiply(MatrixScale(scale.x, scale.y, scale.z), QuaternionToMatrix(rotation)), MatrixTranslate(position.x, position.y, position.z)))
       {}
+      /// taking (1,0,0), (0,1,0) and (0,0,1) to x, y and z (its columns: may be scaled, or not square), and moved to origin
+      [[nodiscard]] static Transform3D fromBasis(const Vec3<float>& x, const Vec3<float>& y, const Vec3<float>& z, const Vec3<float>& origin) {
+         Matrix m{};
+         m.m0 = x.x; m.m1 = x.y; m.m2 = x.z;
+         m.m4 = y.x; m.m5 = y.y; m.m6 = y.z;
+         m.m8 = z.x; m.m9 = z.y; m.m10 = z.z;
+         m.m12 = origin.x; m.m13 = origin.y; m.m14 = origin.z; m.m15 = 1;
+         return m;
+      }
       Transform3D& operator*=(const Transform3D& rhs){matrix = MatrixMultiply(matrix, rhs.matrix);return *this;}
       Transform3D operator*(const Transform3D& rhs) const {return MatrixMultiply(matrix, rhs.matrix);}
       [[nodiscard]] inline Vec3<float> transform(const Vec3<float>& point) const {
@@ -2522,6 +2531,8 @@ namespace ReyEngine {
    void drawTriangleLines(const Pos<R_FLOAT>& a, const Pos<R_FLOAT>& b, const Pos<R_FLOAT>& c, const ColorRGBA& color);
    void drawCircle(const Circle&, const ColorRGBA&  color);
    void drawCircleLines(const Circle&, const ColorRGBA&  color);
+   /// a ring: what's between two circles about center
+   void drawRing(const Pos<R_FLOAT>& center, R_FLOAT innerRadius, R_FLOAT outerRadius, const ColorRGBA& color, int segments = 64);
    void drawCircleSector(const CircleSector&, const ColorRGBA&  color, int segments);
    void drawCircleSectorLines(const CircleSector&, const ColorRGBA&  color, int segments);
    void drawLine(const Line<R_FLOAT>&, float lineThick, const ColorRGBA& color);

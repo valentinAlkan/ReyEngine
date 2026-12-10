@@ -4,6 +4,7 @@
 #include <vector>
 #include "Positionable3D.h"
 #include "Resources3D.h"
+#include "Shapes3D.h"
 
 namespace ReyEngine {
    class Canvas3D;
@@ -19,6 +20,11 @@ namespace ReyEngine {
       bool cullBackFaces = true; //false: each triangle is seen from both sides
    };
 
+   /// How a node's drawing goes over what's behind it. Anything but OPAQUE is see-through: Canvas3D draws those after
+   /// everything opaque, furthest first, without writing depth (so they hide nothing drawn after them, and what's
+   /// behind them shows through), each blended by its alpha, or added (light: a flash, a glow).
+   enum class Blend3D {OPAQUE, ALPHA, ADDITIVE};
+
    /// Triangles drawn straight to the screen, for what changes too often to be worth a mesh. Made by
    /// RenderContext3D::beginTriangles; vertices go in three to a triangle, in the context's current local space. All of
    /// them are drawn when the batch goes out of scope, with its options, and then the settings before it are put back.
@@ -29,10 +35,35 @@ namespace ReyEngine {
       ~TriangleBatch3D();
       void add(const ColoredVertex3D&);
       void add(std::span<const ColoredVertex3D>);
+      /// a sphere: rings + 2 bands from pole to pole, slices pieces around
+      void addSphere(const Vec3<float>& center, float radius, const ColorRGBA& color, int rings = 8, int slices = 10);
+      /// a box, square to the axes
+      void addBox(const Vec3<float>& center, const Size3<float>& size, const ColorRGBA& color);
+      /// a cylinder, or a cone's frustum, from a (radius ra) to b (radius rb), capped
+      void addCylinder(const Vec3<float>& a, const Vec3<float>& b, float ra, float rb, const ColorRGBA& color, int slices = 8);
    private:
       friend class RenderContext3D;
       TriangleBatch3D(const Transform3D& transform, const TriangleOptions& options);
       TriangleOptions _options;
+   };
+
+   /// Lines drawn straight to the screen, a pixel wide, for what changes too often for a LineMesh3D. Made by
+   /// RenderContext3D::beginLines; in the context's current local space; drawn when the batch goes out of scope.
+   class LineBatch3D {
+   public:
+      LineBatch3D(const LineBatch3D&) = delete;
+      LineBatch3D& operator=(const LineBatch3D&) = delete;
+      ~LineBatch3D();
+      void add(const Vec3<float>& a, const Vec3<float>& b, const ColorRGBA& color);
+      /// lines given as points, two to a line
+      void add(std::span<const Vec3<float>> points, const ColorRGBA& color);
+      /// a box's edges: about center, along three unit axes, half its size along each
+      void addBoxEdges(const Vec3<float>& center, const std::array<Vec3<float>, 3>& axes, const Vec3<float>& half, const ColorRGBA& color);
+      /// a capsule's outline: rings about its ends, lines down its sides, arcs over its ends
+      void addCapsuleEdges(const Vec3<float>& a, const Vec3<float>& b, float radius, const ColorRGBA& color, int slices = 8, int rings = 3);
+   private:
+      friend class RenderContext3D;
+      explicit LineBatch3D(const Transform3D& transform);
    };
 
    /// 3D counterpart of RenderContext. Tracks the global transform of whatever is currently being drawn
@@ -81,6 +112,11 @@ namespace ReyEngine {
       }
       /// draw triangles without a mesh, in the current local space, until the batch goes out of scope
       [[nodiscard]] TriangleBatch3D beginTriangles(const TriangleOptions& options = {}) const {return {getTransform(), options};}
+      /// draw lines without a mesh, in the current local space, until the batch goes out of scope
+      [[nodiscard]] LineBatch3D beginLines() const {return LineBatch3D(getTransform());}
+      /// where the camera is, in the scene (to sort what's see-through, nearest last)
+      [[nodiscard]] const Vec3<float>& getEye() const {return _eye;}
+      void setEye(const Vec3<float>& eye){_eye = eye;}
    private:
       [[nodiscard]] Material resolve(Material material, bool hasOwnShader) const {
          if (!hasOwnShader && _defaultShader) material.shader = _defaultShader->getShader();
@@ -88,6 +124,7 @@ namespace ReyEngine {
       }
       std::shared_ptr<ReyShader> _defaultShader, _defaultSkinnedShader;
       std::vector<Transform3D> _stack;
+      Vec3<float> _eye;
    };
 
    namespace Internal {
@@ -101,12 +138,16 @@ namespace ReyEngine {
          [[nodiscard]] inline std::optional<const Canvas3D*> getCanvas3D() const {return const_cast<Drawable3D*>(this)->getCanvas3D();}
          [[nodiscard]] inline bool getVisible() const {return _visible;}
          inline void setVisible(bool newValue){ _visible = newValue; __on_visibility_changed();}
+         /// how what it draws goes over what's behind it (its children each have their own): see Blend3D
+         [[nodiscard]] inline Blend3D getBlend() const {return _blend;}
+         inline void setBlend(Blend3D blend){_blend = blend;}
       protected:
          virtual void render3D(RenderContext3D&) const = 0;
          virtual void render3DBegin(RenderContext3D&){}
          virtual void render3DEnd(RenderContext3D&){}
          virtual void __on_visibility_changed(){}
          bool _visible = true;
+         Blend3D _blend = Blend3D::OPAQUE;
       private:
          Canvas3D* _canvas3D = nullptr;
       friend class ReyEngine::Canvas3D;

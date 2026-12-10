@@ -319,6 +319,8 @@ add_library(ReyEngine3D STATIC
         src/3d/Node3D.cpp
         src/3d/MeshInstance3D.cpp
         src/3d/LineMesh3D.cpp
+        src/3d/Particles3D.cpp
+        src/3d/Lines3D.cpp
         src/3d/SkinnedModel3D.cpp
 )
 
@@ -433,6 +435,11 @@ if(REY_ENABLE_UNIT_TESTS)
     target_link_libraries(ReyMath3DTest PRIVATE ReyEngineMath3D)
     add_test(NAME ReyMath3DTest COMMAND ReyMath3DTest)
     # and against raylib: the conversions, and that they agree with raylib's own maths
+    # the shapes drawn without a mesh, and the order see-through things are drawn in: no window needed
+    add_executable(ReyShapes3DTest test/unit/shapes3dTest.cpp)
+    target_link_libraries(ReyShapes3DTest PRIVATE ReyEngineMath3D)
+    target_include_directories(ReyShapes3DTest PRIVATE src/3d)
+    add_test(NAME ReyShapes3DTest COMMAND ReyShapes3DTest)
     add_executable(ReyMath3DRaylibTest test/unit/math3dRaylibTest.cpp)
     target_link_libraries(ReyMath3DRaylibTest PRIVATE ReyEngine2D)
     add_test(NAME ReyMath3DRaylibTest COMMAND ReyMath3DRaylibTest)

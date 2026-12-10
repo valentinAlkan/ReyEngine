@@ -206,6 +206,11 @@ void ReyEngine::drawCircle(const Circle& circle, const ReyEngine::ColorRGBA &col
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void ReyEngine::drawRing(const Pos<R_FLOAT>& center, R_FLOAT innerRadius, R_FLOAT outerRadius, const ColorRGBA& color, int segments) {
+   DrawRing({center.x, center.y}, innerRadius, outerRadius, 0, 360, segments, color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawCircleLines(const Circle& circle, const ReyEngine::ColorRGBA &color) {
    DrawCircleLines((int)circle.center.x, (int)circle.center.y, circle.radius, color);
 }

@@ -1,5 +1,7 @@
 #include "Canvas3D.h"
 #include "rlgl.h"
+#include <algorithm>
+#include <map>
 
 using namespace std;
 using namespace ReyEngine;
@@ -218,30 +220,57 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
 
    {
       RenderContext3D context3D(defaultShader, lights.empty() ? _skinnedFlatShader : _skinnedLightShader);
+      context3D.setEye(Vec3<float>(_camera3D.position));
       auto cameraMode = renderContext.cameraContext(_camera3D);
+      std::vector<Deferred3D> deferred;
       for (auto& child : getChildren()) {
          if (auto drawable = child->as<Internal::Drawable3D>()) {
-            doRender3D(context3D, drawable.value());
+            doRender3D(context3D, drawable.value(), &deferred);
          }
       }
+      renderDeferred(context3D, deferred);
    }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawable) {
+void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawable, std::vector<Deferred3D>* deferred) {
    if (!drawable->_visible) return;
    context.push(drawable->getLocalTransform());
-   drawable->render3DBegin(context);
-   drawable->render3D(context);
-   drawable->render3DEnd(context);
+   if (deferred && drawable->_blend != Blend3D::OPAQUE) {
+      const Transform3D at = context.getTransform();
+      const Vec3<float> d = at.transform({0, 0, 0}) - context.getEye();
+      deferred->push_back({drawable, at, d.dot(d)});
+   } else {
+      drawable->render3DBegin(context);
+      drawable->render3D(context);
+      drawable->render3DEnd(context);
+   }
    for (auto& child : drawable->getChildren()) {
       if (auto childDrawable = child->as<Internal::Drawable3D>()) {
-         doRender3D(context, childDrawable.value());
+         doRender3D(context, childDrawable.value(), deferred);
       } else if (auto isPanel = child->as<Canvas>()) {
          drawPanel(context, isPanel.value());
       }
    }
    context.pop();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Canvas3D::renderDeferred(RenderContext3D& context, std::vector<Deferred3D>& deferred) {
+   if (deferred.empty()) return;
+   std::stable_sort(deferred.begin(), deferred.end(), [](const Deferred3D& l, const Deferred3D& r){return l.far > r.far;});
+   rlDrawRenderBatchActive(); //(what's batched so far was drawn writing depth)
+   rlDisableDepthMask();
+   for (const Deferred3D& d : deferred) {
+      BeginBlendMode(d.drawable->_blend == Blend3D::ADDITIVE ? BLEND_ADDITIVE : BLEND_ALPHA);
+      context.push(d.transform); //(the stack's empty: this is where it was)
+      d.drawable->render3DBegin(context);
+      d.drawable->render3D(context);
+      d.drawable->render3DEnd(context);
+      context.pop();
+      EndBlendMode(); //(drawing what's batched, with it)
+   }
+   rlEnableDepthMask();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -440,4 +469,71 @@ void TriangleBatch3D::add(const ColoredVertex3D& v) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void TriangleBatch3D::add(std::span<const ColoredVertex3D> vertices) {
    for (const auto& v : vertices) add(v);
+}
+
+namespace {
+   /// unit spheres, made once for each detail asked for
+   const std::vector<Vec3<float>>& unitSphere(int rings, int slices) {
+      static std::map<std::pair<int, int>, std::vector<Vec3<float>>> made;
+      auto [at, added] = made.try_emplace({rings, slices});
+      if (added) at->second = Shapes3D::sphere(rings, slices);
+      return at->second;
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void TriangleBatch3D::addSphere(const Vec3<float>& center, float radius, const ColorRGBA& color, int rings, int slices) {
+   rlColor4ub(color.r, color.g, color.b, color.a);
+   for (const auto& p : unitSphere(rings, slices)) rlVertex3f(center.x + p.x * radius, center.y + p.y * radius, center.z + p.z * radius);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void TriangleBatch3D::addBox(const Vec3<float>& center, const Size3<float>& size, const ColorRGBA& color) {
+   static const std::vector<Vec3<float>> unit = Shapes3D::box();
+   rlColor4ub(color.r, color.g, color.b, color.a);
+   for (const auto& p : unit) rlVertex3f(center.x + p.x * size.x, center.y + p.y * size.y, center.z + p.z * size.z);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void TriangleBatch3D::addCylinder(const Vec3<float>& a, const Vec3<float>& b, float ra, float rb, const ColorRGBA& color, int slices) {
+   rlColor4ub(color.r, color.g, color.b, color.a);
+   for (const auto& p : Shapes3D::cylinder(a, b, ra, rb, slices)) rlVertex3f(p.x, p.y, p.z);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////////
+LineBatch3D::LineBatch3D(const Transform3D& transform) {
+   rlPushMatrix();
+   rlMultMatrixf(MatrixToFloat(transform.matrix));
+   rlBegin(RL_LINES);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+LineBatch3D::~LineBatch3D() {
+   rlEnd();
+   rlDrawRenderBatchActive(); //now, while the transform still holds
+   rlPopMatrix();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void LineBatch3D::add(const Vec3<float>& a, const Vec3<float>& b, const ColorRGBA& color) {
+   rlColor4ub(color.r, color.g, color.b, color.a);
+   rlVertex3f(a.x, a.y, a.z);
+   rlVertex3f(b.x, b.y, b.z);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void LineBatch3D::add(std::span<const Vec3<float>> points, const ColorRGBA& color) {
+   for (size_t i = 0; i + 1 < points.size(); i += 2) add(points[i], points[i + 1], color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void LineBatch3D::addBoxEdges(const Vec3<float>& center, const std::array<Vec3<float>, 3>& axes, const Vec3<float>& half, const ColorRGBA& color) {
+   add(Shapes3D::boxEdges(center, axes, half), color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void LineBatch3D::addCapsuleEdges(const Vec3<float>& a, const Vec3<float>& b, float radius, const ColorRGBA& color, int slices, int rings) {
+   add(Shapes3D::capsuleEdges(a, b, radius, slices, rings), color);
 }

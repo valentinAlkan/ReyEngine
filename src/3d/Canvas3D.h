@@ -59,7 +59,12 @@ namespace ReyEngine {
       void __on_descendant_added_to_tree(TypeNode* child) override;
       void __on_descendant_removed_from_tree(TypeNode* child) override;
       // draw a 3D node and its 3D descendants. The 3D counterpart of Canvas::doRender
-      static void doRender3D(RenderContext3D&, Internal::Drawable3D*);
+      /// what's see-through, put off till everything opaque's drawn: with where it was, and how far from the eye
+      struct Deferred3D {Internal::Drawable3D* drawable; Transform3D transform; float far;};
+      /// draws the opaque, and adds the see-through to deferred (null: draws them all as they come)
+      static void doRender3D(RenderContext3D&, Internal::Drawable3D*, std::vector<Deferred3D>* deferred = nullptr);
+      /// then those, furthest first, blended, without writing depth
+      static void renderDeferred(RenderContext3D&, std::vector<Deferred3D>& deferred);
       // find the visible lights in a 3D subtree
       static void collectLights(Internal::Drawable3D*, std::vector<const Light3D*>&);
       // draw the 2D canvases in a 3D subtree into their render targets, ready to be drawn as panels in the scene
