@@ -717,9 +717,10 @@ void RigidBodies3D::sleep(float dt) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-std::optional<BodyRayHit> RigidBodies3D::raycast(const V3& origin, const V3& direction, float maxT) const {
+std::optional<BodyRayHit> RigidBodies3D::raycast(const V3& origin, const V3& direction, float maxT, uint64_t ignoreTags) const {
    std::optional<BodyRayHit> best;
    for (const RigidBody3D& b : _bodies) {
+      if (b.tag & ignoreTags) continue;
       const float limit = best ? best->distance : maxT;
       if (!b.bounds.rayRange(origin, direction, limit)) continue;
       for (const auto& part : b.worldParts) {

@@ -170,8 +170,9 @@ namespace ReyEngine::Physics3D {
       /// on by dt seconds
       void step(float dt);
 
-      /// the nearest body a ray (origin + direction * t) meets, no further than maxT
-      [[nodiscard]] std::optional<BodyRayHit> raycast(const V3& origin, const V3& direction, float maxT) const;
+      /// the nearest body a ray (origin + direction * t) meets, no further than maxT (passing through those whose tag has
+      /// any of ignoreTags' bits)
+      [[nodiscard]] std::optional<BodyRayHit> raycast(const V3& origin, const V3& direction, float maxT, uint64_t ignoreTags = 0) const;
       /// what touched what, last step
       [[nodiscard]] const std::vector<BodyContact>& contacts() const {return _contacts;}
 
