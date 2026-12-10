@@ -266,6 +266,7 @@ add_library(ReyEngine2D STATIC
         src/engine/Application.cpp
         src/engine/ReyEngine.cpp
         src/engine/TypeTree.cpp
+        src/audio/Sound.cpp
 
         src/components/SystemTime.cpp
         src/components/Platform.cpp
@@ -295,6 +296,7 @@ add_library(ReyEngine2D STATIC
 
 target_include_directories(ReyEngine2D PUBLIC
         src
+        src/audio
         src/engine
         src/meta
         src/2d
@@ -434,6 +436,15 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyMath3DTest test/unit/math3dTest.cpp)
     target_link_libraries(ReyMath3DTest PRIVATE ReyEngineMath3D)
     add_test(NAME ReyMath3DTest COMMAND ReyMath3DTest)
+    # how loud and from which side a sound is heard: maths only, no raylib
+    add_executable(ReyHearing3DTest test/unit/hearing3dTest.cpp)
+    target_link_libraries(ReyHearing3DTest PRIVATE ReyEngineMath3D)
+    target_include_directories(ReyHearing3DTest PRIVATE src/audio)
+    add_test(NAME ReyHearing3DTest COMMAND ReyHearing3DTest)
+    # sounds load without an audio device, and don't play
+    add_executable(ReySoundTest test/unit/soundTest.cpp)
+    target_link_libraries(ReySoundTest PRIVATE ReyEngine2D)
+    add_test(NAME ReySoundTest COMMAND ReySoundTest)
     # and against raylib: the conversions, and that they agree with raylib's own maths
     # the shapes drawn without a mesh, and the order see-through things are drawn in: no window needed
     add_executable(ReyShapes3DTest test/unit/shapes3dTest.cpp)
