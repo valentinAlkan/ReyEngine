@@ -168,16 +168,20 @@ static std::vector<std::pair<std::string, ColorRGBA*>> paletteColors(Theme& them
 int main(int argc, char** argv) {
    auto testOptions = TestHarness::parse(argc, argv);
    //--native-theme: draw with the platform's own theme engine, where one was built (see NativeTheme.h)
+   // --native-dpi <dpi>: with it, size it for that DPI (96 is 100%) instead of following the window's
    bool nativeTheme = false;
-   for (int i = 1; i < argc; i++) if (strcmp(argv[i], "--native-theme") == 0) nativeTheme = true;
+   unsigned nativeDpi = 0;
+   for (int i = 1; i < argc; i++) {
+      if (strcmp(argv[i], "--native-theme") == 0) nativeTheme = true;
+      else if (strcmp(argv[i], "--native-dpi") == 0 && i + 1 < argc) nativeDpi = (unsigned)std::stoi(argv[++i]);
+   }
 
-   constexpr float ROW_HEIGHT = 30;
 
    auto& window = Application::createWindowPrototype("UITest", 1920, 1080, {WindowFlags::RESIZE}, 60)->createWindow();
    auto root = window.getCanvas();
    if (nativeTheme) {
 #ifdef REY_NATIVE_THEME_WIN32
-      root->setTheme(std::make_shared<NativeWindowsTheme>()); //before any children, which take their parent's theme
+      root->setTheme(std::make_shared<NativeWindowsTheme>("NativeWindowsTheme", nativeDpi)); //before any children, which take their parent's theme
 #else
       Logger::warn() << "--native-theme: no native theme is built for this platform; using the default" << endl;
 #endif
@@ -222,6 +226,8 @@ int main(int argc, char** argv) {
    disabledCombo->addItems({"Disabled"});
    disabledCombo->setEnabled(false);
 
+   //rows of widgets: as tall as the theme's rows want, with room around them (the native theme's grow with the DPI)
+   const float ROW_HEIGHT = std::max(30.0f, std::round(root->getTheme().metrics.rowHeight * 1.4f));
    for (auto& child : vlayoutm1->getChildren()){
       child->as<Widget>().value()->setMaxHeight(ROW_HEIGHT);
    }
@@ -290,7 +296,7 @@ int main(int argc, char** argv) {
 
    //tree test
    auto populate = vlayoutr->make_child<PushButton>("populate");
-   populate->setMaxHeight(30);
+   populate->setMaxHeight(ROW_HEIGHT);
    constexpr size_t ITEM_COUNT = 100000;
    auto treeTest = vlayoutr->make_child<Tree>("tree");
    auto treeRoot = treeTest->setRoot(Tree::createItem("root"));

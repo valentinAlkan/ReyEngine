@@ -7,6 +7,7 @@
 #include <vector>
 #include "ThemeParts.h"
 
+// Everything that has a size takes the DPI to give it at: 96 is 100%.
 namespace ReyEngine::NativeWin32 {
    /// straight (not premultiplied) RGBA, top row first
    struct Pixels {
@@ -17,10 +18,10 @@ namespace ReyEngine::NativeWin32 {
    };
 
    /// Paints the part as Windows would at width x height. Empty when the system's theme can't draw it.
-   Pixels paintPart(Style::Part, const Style::PartState&, int width, int height);
+   Pixels paintPart(Style::Part, const Style::PartState&, int width, int height, unsigned dpi);
 
    /// The part's own size, for parts drawn at one (checkboxes, tree expanders, sort arrows); false otherwise.
-   bool naturalSize(Style::Part, const Style::PartState&, int& width, int& height);
+   bool naturalSize(Style::Part, const Style::PartState&, unsigned dpi, int& width, int& height);
 
    /// Whether the system's theme has the part
    bool hasPart(Style::Part);
@@ -50,8 +51,11 @@ namespace ReyEngine::NativeWin32 {
       std::string file;  //the font file, when one could be found
       int pixelHeight = 0; //its whole height, ascent and descent: what raylib's LoadFontEx calls its size
    };
-   SystemFont systemFont();
+   SystemFont systemFont(unsigned dpi);
 
-   int scrollbarWidth();  //SM_CXVSCROLL
-   int minThumbSize();    //SM_CYVTHUMB
+   int scrollbarWidth(unsigned dpi);  //SM_CXVSCROLL
+   int minThumbSize(unsigned dpi);    //SM_CYVTHUMB
+
+   /// the DPI of the monitor a window (an HWND) is on; the system's if it can't say. 96 before Windows 10.
+   unsigned windowDpi(void* window);
 }

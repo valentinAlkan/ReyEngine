@@ -91,9 +91,10 @@ namespace ReyEngine{
       void render2D(RenderContext&) const override;
       void _init() override {
          ReyEngine::ToggleButton::_init();
-         //the box (16), a gap (8) and the text, with a little room either side
+         //the box, a gap (8) and the text, with a little room either side
          auto textSize = measureText(text, getTheme().font);
-         setMinSize(textSize.x + 32, std::max(textSize.y, 16.0f) + getTheme().metrics.padY * 2);
+         auto box = getTheme().metrics.checkSize;
+         setMinSize(textSize.x + box + 16, std::max(textSize.y, box) + getTheme().metrics.padY * 2);
          _on_rect_changed();
       }
       void _on_rect_changed() override;

@@ -15,14 +15,37 @@ using namespace ReyEngine::NativeWin32;
 using Style::Part;
 
 namespace {
-   /// a UxTheme class, opened the first time it is asked for and kept for the life of the process
-   HTHEME themeFor(const wchar_t* className) {
-      static std::map<std::wstring, HTHEME> opened;
-      auto it = opened.find(className);
+   /// A function Windows 10 added, looked up rather than linked so the program still starts on older Windows
+   /// (where it's null, and things are drawn at 96 DPI)
+   template <typename F>
+   F newerApi(const wchar_t* dll, const char* name) {
+      auto module = GetModuleHandleW(dll);
+      if (!module) module = LoadLibraryW(dll);
+      return module ? reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(module, name))) : nullptr;
+   }
+   using OpenThemeDataForDpiFn = HTHEME (WINAPI*)(HWND, LPCWSTR, UINT);
+   using GetSystemMetricsForDpiFn = int (WINAPI*)(int, UINT);
+   using SystemParametersInfoForDpiFn = BOOL (WINAPI*)(UINT, UINT, PVOID, UINT, UINT);
+   using GetDpiForWindowFn = UINT (WINAPI*)(HWND);
+   using GetDpiForSystemFn = UINT (WINAPI*)();
+   const auto openThemeDataForDpi = newerApi<OpenThemeDataForDpiFn>(L"uxtheme.dll", "OpenThemeDataForDpi");
+   const auto getSystemMetricsForDpi = newerApi<GetSystemMetricsForDpiFn>(L"user32.dll", "GetSystemMetricsForDpi");
+   const auto systemParametersInfoForDpi = newerApi<SystemParametersInfoForDpiFn>(L"user32.dll", "SystemParametersInfoForDpi");
+   const auto getDpiForWindow = newerApi<GetDpiForWindowFn>(L"user32.dll", "GetDpiForWindow");
+   const auto getDpiForSystem = newerApi<GetDpiForSystemFn>(L"user32.dll", "GetDpiForSystem");
+
+   /// a UxTheme class at a DPI, opened the first time it is asked for and kept for the life of the process
+   HTHEME themeFor(const wchar_t* className, unsigned dpi = 96) {
+      static std::map<std::pair<std::wstring, unsigned>, HTHEME> opened;
+      std::pair<std::wstring, unsigned> key = {className, dpi};
+      auto it = opened.find(key);
       if (it != opened.end()) return it->second;
-      auto theme = OpenThemeData(nullptr, className);
-      opened[className] = theme;
+      auto theme = openThemeDataForDpi ? openThemeDataForDpi(nullptr, className, dpi) : OpenThemeData(nullptr, className);
+      opened[key] = theme;
       return theme;
+   }
+   int systemMetric(int index, unsigned dpi) {
+      return getSystemMetricsForDpi ? getSystemMetricsForDpi(index, dpi) : GetSystemMetrics(index);
    }
 
    struct Layer {
@@ -142,12 +165,12 @@ namespace {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-Pixels NativeWin32::paintPart(Part part, const Style::PartState& state, int width, int height) {
+Pixels NativeWin32::paintPart(Part part, const Style::PartState& state, int width, int height, unsigned dpi) {
    Pixels out;
    if (width <= 0 || height <= 0) return out;
    auto native = lookup(part, state);
    if (!native.className) return out;
-   auto theme = themeFor(native.className);
+   auto theme = themeFor(native.className, dpi);
    if (!theme) return out;
 
    //UxTheme doesn't write alpha reliably (its GDI-drawn edges leave it at 0), so paint the part over black and
@@ -183,10 +206,10 @@ Pixels NativeWin32::paintPart(Part part, const Style::PartState& state, int widt
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool NativeWin32::naturalSize(Part part, const Style::PartState& state, int& width, int& height) {
+bool NativeWin32::naturalSize(Part part, const Style::PartState& state, unsigned dpi, int& width, int& height) {
    if (!hasNaturalSize(part)) return false;
    auto native = lookup(part, state);
-   auto theme = native.className ? themeFor(native.className) : nullptr;
+   auto theme = native.className ? themeFor(native.className, dpi) : nullptr;
    if (!theme) return false;
    SIZE size = {};
    if (FAILED(GetThemePartSize(theme, nullptr, native.layers[0].part, native.layers[0].state, nullptr, TS_DRAW, &size))) return false;
@@ -232,11 +255,14 @@ SystemColors NativeWin32::systemColors() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-SystemFont NativeWin32::systemFont() {
+SystemFont NativeWin32::systemFont(unsigned dpi) {
    SystemFont out;
    NONCLIENTMETRICSW metrics = {};
    metrics.cbSize = sizeof(metrics);
-   if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) return out;
+   bool got = systemParametersInfoForDpi
+            ? systemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)
+            : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+   if (!got) return out;
    //lfHeight is the em height; raylib sizes a font by its cell (ascent + descent), which Windows' metrics give
    out.pixelHeight = std::abs(metrics.lfMessageFont.lfHeight);
    if (auto font = CreateFontIndirectW(&metrics.lfMessageFont)) {
@@ -266,5 +292,13 @@ SystemFont NativeWin32::systemFont() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-int NativeWin32::scrollbarWidth() {return GetSystemMetrics(SM_CXVSCROLL);}
-int NativeWin32::minThumbSize() {return GetSystemMetrics(SM_CYVTHUMB);}
+int NativeWin32::scrollbarWidth(unsigned dpi) {return systemMetric(SM_CXVSCROLL, dpi);}
+int NativeWin32::minThumbSize(unsigned dpi) {return systemMetric(SM_CYVTHUMB, dpi);}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+unsigned NativeWin32::windowDpi(void* window) {
+   unsigned dpi = 0;
+   if (window && getDpiForWindow) dpi = getDpiForWindow((HWND)window);
+   if (!dpi && getDpiForSystem) dpi = getDpiForSystem();
+   return dpi ? dpi : 96;
+}

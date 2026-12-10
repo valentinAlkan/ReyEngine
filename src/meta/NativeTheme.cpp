@@ -32,17 +32,17 @@ struct NativeWindowsTheme::Cache {
    // drawn at, so this stays small; it's emptied if it ever gets this big.
    static constexpr size_t MAX_ENTRIES = 512;
    std::unordered_map<uint64_t, std::unique_ptr<ReyTexture>> textures;
-   std::unordered_map<unsigned, Size<int>> naturalSizes; //by part and state; {0,0} when the part has none
+   std::unordered_map<uint64_t, Size<int>> naturalSizes; //by DPI, part and state; {0,0} when the part has none
    std::unordered_map<int, bool> has;                    //by part
    std::unordered_map<uint64_t, std::optional<ColorRGBA>> textColors; //by part and state
 
    /// the texture, painted the first time it's asked for; null when UxTheme can't draw it
-   const ReyTexture* get(Part part, const PartState& state, int w, int h) {
-      uint64_t key = ((uint64_t)part << 56) | ((uint64_t)state.bits() << 48) | ((uint64_t)(uint16_t)w << 16) | (uint16_t)h;
+   const ReyTexture* get(Part part, const PartState& state, int w, int h, unsigned dpi) {
+      uint64_t key = ((uint64_t)part << 56) | ((uint64_t)state.bits() << 48) | ((uint64_t)(uint16_t)dpi << 32) | ((uint64_t)(uint16_t)w << 16) | (uint16_t)h;
       auto it = textures.find(key);
       if (it != textures.end()) return it->second.get();
       if (textures.size() >= MAX_ENTRIES) textures.clear();
-      auto pixels = NativeWin32::paintPart(part, state, w, h);
+      auto pixels = NativeWin32::paintPart(part, state, w, h, dpi);
       std::unique_ptr<ReyTexture> texture;
       if (!pixels.empty()) {
          texture = std::make_unique<ReyTexture>(Size<int>(w, h), ColorRGBA(0, 0, 0, 0));
@@ -50,12 +50,12 @@ struct NativeWindowsTheme::Cache {
       }
       return (textures[key] = std::move(texture)).get();
    }
-   Size<int> naturalSize(Part part, const PartState& state) {
-      unsigned key = ((unsigned)part << 8) | state.bits();
+   Size<int> naturalSize(Part part, const PartState& state, unsigned dpi) {
+      uint64_t key = ((uint64_t)dpi << 16) | ((uint64_t)part << 8) | state.bits();
       auto it = naturalSizes.find(key);
       if (it != naturalSizes.end()) return it->second;
       int w = 0, h = 0;
-      if (!NativeWin32::naturalSize(part, state, w, h)) w = h = 0;
+      if (!NativeWin32::naturalSize(part, state, dpi, w, h)) w = h = 0;
       return naturalSizes[key] = {w, h};
    }
    bool hasPart(Part part) {
@@ -75,9 +75,10 @@ struct NativeWindowsTheme::Cache {
 };
 
 /////////////////////////////////////////////////////////////////////////////////////////
-NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
+NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName, unsigned dpi)
 : Theme(instanceName)
 , _cache(std::make_shared<Cache>())
+, _followWindow(dpi == 0)
 {
    auto sys = NativeWin32::systemColors();
    auto c = [](const NativeWin32::RGB& rgb){return ColorRGBA(rgb.r, rgb.g, rgb.b);};
@@ -105,14 +106,46 @@ NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
 
    //Windows' controls are square
    metrics.radius = 0;
-   metrics.padX = 6;
-   metrics.padY = 3;
-   metrics.scrollbarWidth = (float)NativeWin32::scrollbarWidth();
-   metrics.minThumbSize = (float)NativeWin32::minThumbSize();
-   metrics.frameWidth = 1; //Frame (a list box's edge): its scroll bars sit inside it
    metrics.containerRadius = 0;
+   _applyDpi(dpi ? dpi : NativeWin32::windowDpi(GetWindowHandle()));
+}
 
-   auto sysFont = NativeWin32::systemFont();
+/////////////////////////////////////////////////////////////////////////////////////////
+void NativeWindowsTheme::setDpi(unsigned dpi) {
+   _followWindow = false;
+   _applyDpi(dpi);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void NativeWindowsTheme::_followWindowDpi() const {
+   if (!_followWindow) return;
+   auto now = GetTime();
+   if (now - _lastDpiCheck < 0.25) return;
+   _lastDpiCheck = now;
+   auto dpi = NativeWin32::windowDpi(GetWindowHandle());
+   //the theme is shared by every widget that draws with it: resizing it is what makes them all follow
+   if (dpi != _dpi) const_cast<NativeWindowsTheme*>(this)->_applyDpi(dpi);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void NativeWindowsTheme::_applyDpi(unsigned dpi) {
+   if (dpi == 0) dpi = 96;
+   bool changed = dpi != _dpi;
+   _dpi = dpi;
+   _scale = (float)dpi / 96.0f;
+   auto scaled = [&](float at96){return std::round(at96 * _scale);};
+   metrics.padX = scaled(6);
+   metrics.padY = scaled(3);
+   metrics.borderWidth = std::max(1.0f, std::floor(_scale));
+   metrics.focusWidth = std::max(1.0f, std::floor(_scale));
+   metrics.scrollbarWidth = (float)NativeWin32::scrollbarWidth(dpi);
+   metrics.minThumbSize = (float)NativeWin32::minThumbSize(dpi);
+   metrics.dropButtonWidth = metrics.scrollbarWidth; //a combo box's arrow is as wide as a scroll bar
+   metrics.frameWidth = std::max(1.0f, std::floor(_scale)); //Frame (a list box's edge): its scroll bars sit inside it
+   auto check = _cache->naturalSize(Part::CheckBox, {}, dpi);
+   metrics.checkSize = check.x > 0 ? (float)check.x : scaled(13);
+
+   auto sysFont = NativeWin32::systemFont(dpi);
    if (!sysFont.file.empty() && sysFont.pixelHeight > 0) {
       //raylib keeps each glyph's advance in whole pixels: at the font's own size that rounding shows (a letter
       // pulled into the next). Loaded at twice the size and drawn scaled down, it's half as much.
@@ -124,15 +157,21 @@ NativeWindowsTheme::NativeWindowsTheme(const std::string& instanceName)
          loaded->spacing = 0;
          loaded->color = palette.text;
          loaded->colorDisabled = palette.textDisabled;
+         _previousFont = font;
          font = loaded;
          metrics.fontSize = (float)sysFont.pixelHeight;
          metrics.rowHeight = std::round(sysFont.pixelHeight * 1.3f);
       }
+   } else {
+      metrics.rowHeight = scaled(21);
    }
+   //the parts at the old DPI won't be drawn again
+   if (changed) _cache->textures.clear();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<float>& rect) const {
+   _followWindowDpi();
    //whole pixels: the parts are bitmaps, and stretching them by a fraction blurs their edges
    Rect<float> at = {std::round(rect.x), std::round(rect.y), std::round(rect.width), std::round(rect.height)};
    //a combo box's open list is a plain list box, which the theme leaves to the system colors
@@ -146,13 +185,13 @@ bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<
          return true;
       default: break;
    }
-   auto natural = _cache->naturalSize(part, state);
+   auto natural = _cache->naturalSize(part, state, _dpi);
    if (natural.x > 0) {
       at = {std::round(rect.x + (rect.width - natural.x) / 2), std::round(rect.y + (rect.height - natural.y) / 2), (float)natural.x, (float)natural.y};
    }
    if (at.width < 1 || at.height < 1) return true; //nothing to see, but nothing for the widget to draw either
    if (!stretches(part)) {
-      auto texture = _cache->get(part, state, (int)at.width, (int)at.height);
+      auto texture = _cache->get(part, state, (int)at.width, (int)at.height, _dpi);
       if (!texture) return false;
       drawTexture(*texture, {0, 0, at.width, at.height}, at, Colors::white);
       return true;
@@ -164,7 +203,7 @@ bool NativeWindowsTheme::drawPart(Part part, const PartState& state, const Rect<
    const int middle = margin;
    auto refLength = [&](float length){return std::min((int)length, margin * 2 + middle);};
    const int refW = refLength(at.width), refH = refLength(at.height);
-   auto texture = _cache->get(part, state, refW, refH);
+   auto texture = _cache->get(part, state, refW, refH, _dpi);
    if (!texture) return false;
    //each axis cut into three: where they start and how long they are, in the texture and on screen
    struct Cuts {float src[3]; float srcLen[3]; float dst[3]; float dstLen[3];};

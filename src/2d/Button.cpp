@@ -168,7 +168,7 @@ void CheckBox::render2D(RenderContext&) const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void CheckBox::_on_rect_changed() {
-   static constexpr float BOX = 16;
+   const float BOX = theme ? theme->metrics.checkSize : 16;
    static constexpr float GAP = 8;
    auto size = getSizeRect();
    _box = Rect<float>(4, (size.height - BOX) / 2, BOX, BOX);

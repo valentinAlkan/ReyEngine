@@ -78,6 +78,8 @@ namespace ReyEngine {
          float minThumbSize = 20; //the shortest a scroll bar's thumb gets
          float frameWidth = 0;    //the edge a scroll area keeps its content and scroll bars inside
          float containerRadius = 6; //corners of things that hold other things: scroll areas, menus, trees, panels
+         float checkSize = 16;      //a checkbox's box
+         float dropButtonWidth = 20; //the arrow end of a combo box
       };
 
       template <typename T>

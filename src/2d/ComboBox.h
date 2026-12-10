@@ -22,7 +22,6 @@ namespace ReyEngine {
 
    template <typename T=int>
    class ComboBox : public Widget {
-      static constexpr float DROP_HANDLE_WIDTH = 20;
    public:
       enum class MenuDir {UP, DOWN};
       EVENT_ARGS(EventComboBoxItemSelected, 654654654, size_t itemIndex, const ComboBoxDataField<T>* field)
@@ -125,7 +124,7 @@ namespace ReyEngine {
       void render2D(RenderContext&) const override{
          const auto& palette = theme->palette;
          const auto& metrics = theme->metrics;
-         auto dropRect = getSizeRect().splitAtHPos(getWidth()-DROP_HANDLE_WIDTH).second;
+         auto dropRect = getSizeRect().splitAtHPos(getWidth() - metrics.dropButtonWidth).second;
          Style::PartState state;
          state.disabled = !getIsEnabled();
          state.hot = isHovered();
