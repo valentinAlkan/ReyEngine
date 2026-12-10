@@ -5,10 +5,14 @@
 #include "Button.h"
 #include "LineEdit.h"  
 #include "ComboBox.h"
+#include "Label.h"
 #include "ScrollArea.h"
 #include "History.h"
 
 namespace ReyEngine {
+   /// A file picker laid out like the system's Open dialog: back/forward/up and the address on top, places down the
+   /// left, the folder's contents in columns (name, date modified, type, size; folders first), and the file name,
+   /// file type and Open/Cancel along the bottom. Drawn entirely from its theme, so it looks native with a native theme.
    class FileBrowser : public Widget {
    public:
       enum class SelectMode {SINGLE_FILE, SINGLE_DIR, MULTIPLE_DIR, MULTIPLE_FILE, ANY_SINGLE, ANY_MULTIPLE, NONE};
@@ -43,10 +47,14 @@ namespace ReyEngine {
       std::vector<FileSystem::Directory> getSystemDirs();
       std::optional<FileSystem::Path> extractPathFromItem(const TreeItem*) const;
       auto getFileTypesFilter(){return _fileTypesFilter;}
-      void addFileTypesFilter(const std::string& ext){_fileTypesFilter.push_back(ext);}
-      void clearFileTypesFilter(){_fileTypesFilter.clear();}
+      void addFileTypesFilter(const std::string& ext){_fileTypesFilter.push_back(ext); if (_typeCombo) _refreshTypeCombo();}
+      void clearFileTypesFilter(){_fileTypesFilter.clear(); if (_typeCombo) _refreshTypeCombo();}
+      /// the text across its top ("Open" unless set)
+      void setTitle(const std::string& title){_title = title;}
+      [[nodiscard]] const std::string& getTitle() const {return _title;}
    protected:
       class AddrBar;
+      class NavButton;
       static constexpr char VAR_PATH[] = "PATH";
       //does not update history
       void _setCurrentDirectory(const FileSystem::Directory& newDir) {
@@ -54,8 +62,6 @@ namespace ReyEngine {
          _dir = newDir;
          refreshDirectoryContents();
          _addrBar->setDir(_dir);
-         _directoryTree->setSize(_directoryTree->measureContents());
-         _systemBrowserTree->setSize(_systemBrowserTree->measureContents());
          _btnFwd->setEnabled(_history.hasFwd());
          _btnBack->setEnabled(_history.hasBack());
          auto parentDir = _dir.getParentDirectory();
@@ -80,20 +86,24 @@ namespace ReyEngine {
       void _init() override;
       void _on_rect_changed() override;
       FileSystem::Directory _dir;
-      std::shared_ptr<Layout> _layout;
-      std::shared_ptr<ScrollArea> _systemBrowserScrollArea;
-      std::shared_ptr<Tree> _systemBrowserTree;
-      std::shared_ptr<ScrollArea> _directoryScrollArea;
-      std::shared_ptr<Tree> _directoryTree;
+      std::string _title = "Open";
+      std::shared_ptr<Tree> _systemBrowserTree;  //the places down the left
+      std::shared_ptr<Tree> _directoryTree;      //the folder's contents
       std::shared_ptr<PushButton> _btnOk;
       std::shared_ptr<PushButton> _btnCancel;
-      std::shared_ptr<PushButton> _btnBack;
-      std::shared_ptr<PushButton> _btnFwd;
-      std::shared_ptr<PushButton> _btnUp;
+      std::shared_ptr<NavButton> _btnBack;
+      std::shared_ptr<NavButton> _btnFwd;
+      std::shared_ptr<NavButton> _btnUp;
       std::shared_ptr<AddrBar> _addrBar;
-      std::shared_ptr<LineEdit> _filterText;
-      std::shared_ptr<CheckBox> _filterEnableCheckbox;
+      std::shared_ptr<Label> _fileNameLabel;
+      std::shared_ptr<LineEdit> _fileName;       //the chosen file's name; typing one and pressing Enter opens it
+      std::shared_ptr<ComboBox<int>> _typeCombo; //the filter's types, or all files
       std::vector<std::string> _fileTypesFilter;
+      void _refreshTypeCombo();
+      void _on_file_name_entered();
+      void _accept(TreeItem*); //Open
+      Rect<float> _titleRect;
+      Rect<float> _footerRect;
 
       History<FileSystem::Directory> _history;
       class AddrBar : public LineEdit {
@@ -129,7 +139,17 @@ namespace ReyEngine {
       void _on_fwd(const PushButton::ButtonPressEvent&);
       void _on_ok(const PushButton::ButtonPressEvent&);
       void _on_cancel(const PushButton::ButtonPressEvent&);
-      void _on_filter_checkbox_toggle(const CheckBox::ButtonToggleEvent&);
+      /// a flat toolbar button with an arrow on it
+      class NavButton : public PushButton {
+      public:
+         REYENGINE_OBJECT(NavButton)
+         enum class Arrow {BACK, FORWARD, UP};
+         NavButton(Arrow arrow): PushButton(""), _arrow(arrow){}
+      protected:
+         void render2D(RenderContext&) const override;
+         void _init() override {PushButton::_init(); setMinSize(0, 0);}
+         Arrow _arrow;
+      };
       void _on_directory_item_doubleClicked(const Tree::EventItemDoubleClicked&);
       void _on_directory_item_selected(const Tree::EventItemSelected&);
       void _on_directory_item_deselected(const Tree::EventItemDeselected&);

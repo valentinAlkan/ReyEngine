@@ -27,6 +27,7 @@ namespace ReyEngine::Style {
       TabItem,          //a tab: selected = the current one
       TabPane,          //the box the current tab's content sits in
       GroupBox,         //a group's frame, whole: the widget clips out its title
+      ToolButton,       //a flat button, as on a toolbar: nothing at rest, a face when hot or pressed
       COUNT
    };
 

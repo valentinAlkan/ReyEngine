@@ -123,6 +123,8 @@ namespace {
             return {L"TAB", TABP_PANE, 0};
          case Part::GroupBox:
             return {L"BUTTON", BP_GROUPBOX, s.disabled ? GBS_DISABLED : GBS_NORMAL};
+         case Part::ToolButton:
+            return {L"TOOLBAR", TP_BUTTON, s.disabled ? TS_DISABLED : s.pressed ? TS_PRESSED : s.hot ? TS_HOT : TS_NORMAL};
          default:
             return {};
       }

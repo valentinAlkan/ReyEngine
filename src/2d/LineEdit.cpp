@@ -123,7 +123,8 @@ Handled LineEdit::_unhandled_input(const InputEvent& event) {
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void LineEdit::_init() {
-   setMaxSize(std::numeric_limits<float>::max(), measureText(_defaultText, theme->font).y + theme->metrics.padY * 2);
+   //one line of text and its padding; measured on sample text, so an empty placeholder doesn't collapse the box
+   setMaxSize(std::numeric_limits<float>::max(), measureText("Ag", theme->font).y + theme->metrics.padY * 2);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////

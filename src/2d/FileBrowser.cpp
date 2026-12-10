@@ -39,94 +39,234 @@ std::vector<FileSystem::Directory> FileBrowser::getSystemDirs() {
    return retval;
 }
 
+namespace {
+   /// "12 KB", the way Explorer shows sizes: whole kilobytes, rounded up
+   std::string sizeText(uintmax_t bytes) {
+      auto kb = (bytes + 1023) / 1024;
+      std::string digits = std::to_string(kb);
+      //thousands separators
+      for (int i = (int)digits.size() - 3; i > 0; i -= 3) digits.insert((size_t)i, ",");
+      return digits + " KB";
+   }
+   /// when a path was last written, as local time, and as seconds for sorting
+   std::pair<std::string, int64_t> modifiedText(const std::filesystem::path& path) {
+      std::error_code ec;
+      auto written = std::filesystem::last_write_time(path, ec);
+      if (ec) return {"", 0};
+      auto asSystem = std::chrono::time_point_cast<std::chrono::system_clock::duration>(written - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+      auto time = std::chrono::system_clock::to_time_t(asSystem);
+      std::tm local{};
+      #ifdef _WIN32
+      localtime_s(&local, &time);
+      #else
+      localtime_r(&time, &local);
+      #endif
+      char text[32];
+      std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &local);
+      return {text, (int64_t)time};
+   }
+   /// what Explorer would call a file without a registered type: its extension, then "File"
+   std::string typeText(const std::string& name) {
+      auto dot = name.find_last_of('.');
+      if (dot == std::string::npos || dot == 0 || dot + 1 == name.size()) return "File";
+      auto ext = name.substr(dot + 1);
+      for (auto& c : ext) c = (char)std::toupper((unsigned char)c);
+      return ext + " File";
+   }
+   enum Column {NAME, MODIFIED, TYPE, SIZE};
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::render2D(RenderContext&) const {
-   theme->drawBox(getSizeRect(), theme->palette.surface, theme->palette.border, theme->metrics.containerRadius);
+   const auto& palette = theme->palette;
+   //a dialog: the window color, an edge, and its title across the top
+   drawRectangle(getSizeRect(), palette.window);
+   drawRectangleLines(getSizeRect(), 1, palette.borderStrong);
+   //the footer a shade apart from the body, as the system's dialogs have it
+   drawRectangle(_footerRect, palette.surface);
+   drawLine({{_footerRect.x, _footerRect.y}, {_footerRect.x + _footerRect.width, _footerRect.y}}, 1, palette.border);
+   auto& font = theme->font;
+   drawText(_title, {_titleRect.x, _titleRect.y + (_titleRect.height - font->size) / 2}, font, palette.text, font->size, font->spacing);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void FileBrowser::NavButton::render2D(RenderContext&) const {
+   const auto& palette = theme->palette;
+   auto rect = getSizeRect();
+   Style::PartState state;
+   state.disabled = !getIsEnabled();
+   state.hot = isHovered();
+   state.pressed = getDown(); //held down (a nav button never toggles)
+   if (!theme->drawPart(Style::Part::ToolButton, state, rect) && !state.disabled && (state.hot || state.pressed)) {
+      drawRectangleRounded(rect, Theme::roundness(rect, theme->metrics.radius), theme->metrics.segments, state.pressed ? palette.controlActive : palette.hoverRow);
+   }
+   //the arrow: a shaft and a head, like the system's
+   auto color = state.disabled ? palette.textDisabled : palette.text;
+   auto c = rect.center();
+   float len = std::round(std::min(rect.width, rect.height) * 0.22f);
+   float head = std::round(len * 0.6f);
+   float thick = std::max(1.0f, std::round(theme->metrics.borderWidth));
+   switch (_arrow) {
+      case Arrow::BACK:
+         drawLine({{c.x - len, c.y}, {c.x + len, c.y}}, thick, color);
+         drawLine({{c.x - len, c.y}, {c.x - len + head, c.y - head}}, thick, color);
+         drawLine({{c.x - len, c.y}, {c.x - len + head, c.y + head}}, thick, color);
+         break;
+      case Arrow::FORWARD:
+         drawLine({{c.x - len, c.y}, {c.x + len, c.y}}, thick, color);
+         drawLine({{c.x + len, c.y}, {c.x + len - head, c.y - head}}, thick, color);
+         drawLine({{c.x + len, c.y}, {c.x + len - head, c.y + head}}, thick, color);
+         break;
+      case Arrow::UP:
+         drawLine({{c.x, c.y - len}, {c.x, c.y + len}}, thick, color);
+         drawLine({{c.x, c.y - len}, {c.x - head, c.y - len + head}}, thick, color);
+         drawLine({{c.x, c.y - len}, {c.x + head, c.y - len + head}}, thick, color);
+         break;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_on_rect_changed(){
-   _layout->setRect(getSizeRect().embiggen(-20));
-   _systemBrowserTree->setWidth(_systemBrowserScrollArea->getWidth());
+   if (!_directoryTree) return; //before _init
+   //everything sized from the theme, so it grows with the font (and the DPI, with a native theme)
+   const auto& metrics = theme->metrics;
+   const float pad = std::round(metrics.padX * 1.5f);
+   const float row = std::round(std::max(metrics.rowHeight, theme->font->size + metrics.padY * 2) * 1.2f);
+   const auto size = getSize();
 
+   //whole pixels throughout: a theme's parts are bitmaps, and one drawn half a pixel off loses rows of itself
+   _titleRect = {pad, 0, std::round(size.x - pad * 2), row + std::round(pad / 2)};
+   float y = _titleRect.y + _titleRect.height;
+
+   //back, forward, up, then the address
+   float x = pad;
+   for (auto& btn : {_btnBack, _btnFwd, _btnUp}) {
+      btn->setRect({x, y, row, row});
+      x += row + 2;
+   }
+   _addrBar->setRect({x + pad / 2, y, size.x - pad - (x + pad / 2), row});
+   y += row + pad;
+
+   //the footer: file name and type, then the buttons
+   const float buttonWidth = std::round(std::max(row * 3.4f, measureText("Cancel", theme->font).x + pad * 4));
+   const float footerHeight = pad + row + pad + row + pad;
+   _footerRect = {1, size.y - footerHeight, size.x - 2, footerHeight - 1};
+   float fy = _footerRect.y + pad;
+   auto labelWidth = std::ceil(measureText(_fileNameLabel->getText(), theme->font).x);
+   const float typeWidth = std::round(std::min(size.x * 0.35f, buttonWidth * 2.6f));
+   _fileNameLabel->setRect({pad, fy + std::round((row - theme->font->size) / 2), labelWidth, theme->font->size});
+   float nameX = pad + labelWidth + pad;
+   _fileName->setRect({nameX, fy, size.x - pad - typeWidth - pad - nameX, row});
+   _typeCombo->setRect({size.x - pad - typeWidth, fy, typeWidth, row});
+   fy += row + pad;
+   _btnCancel->setRect({size.x - pad - buttonWidth, fy, buttonWidth, row});
+   _btnOk->setRect({size.x - pad - buttonWidth - pad - buttonWidth, fy, buttonWidth, row});
+
+   //the panes: places on the left, the folder's contents filling the rest
+   const float bodyBottom = _footerRect.y - pad;
+   const float placesWidth = std::round(std::clamp(size.x * 0.22f, row * 6, row * 9));
+   _systemBrowserTree->setRect({pad, y, placesWidth, bodyBottom - y});
+   _directoryTree->setRect({pad + placesWidth + pad, y, size.x - pad - (pad + placesWidth + pad), bodyBottom - y});
+   //Name takes what the others leave
+   _directoryTree->setColumnWidth(MODIFIED, std::round(row * 5.4f));
+   _directoryTree->setColumnWidth(TYPE, std::round(row * 4.2f));
+   _directoryTree->setColumnWidth(SIZE, std::round(row * 3.4f));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_init() {
-   _layout = make_child<Layout>(getNode(), "layout", Layout::LayoutDir::VERTICAL);
-   auto navBar = make_child<Layout>(_layout, "navBar", Layout::LayoutDir::HORIZONTAL);
-   auto browser = make_child<Layout>(_layout, "browser", Layout::LayoutDir::HORIZONTAL);
-   _systemBrowserScrollArea = make_child<ScrollArea>(browser, "systemBrowserScrollArea");
-   _directoryScrollArea = make_child<ScrollArea>(browser, "directoryScrollArea");
-   _systemBrowserTree = make_child<Tree>(_systemBrowserScrollArea, "systemBrowserTree");
+   _btnBack = make_child<NavButton>(getNode(), "btnBack", NavButton::Arrow::BACK);
+   _btnFwd = make_child<NavButton>(getNode(), "btnForward", NavButton::Arrow::FORWARD);
+   _btnUp = make_child<NavButton>(getNode(), "btnUp", NavButton::Arrow::UP);
+   _addrBar = make_child<AddrBar>(getNode(), "addrBar", _dir);
 
-   auto footer = make_child<Layout>(_layout, "footer", Layout::LayoutDir::HORIZONTAL);
+   _systemBrowserTree = make_child<Tree>(getNode(), "systemBrowserTree");
+   _systemBrowserTree->setHideRoot(true);
+   _systemBrowserTree->setAllowSelect(true);
+   _systemBrowserTree->setSizeToContents(false); //we size the panes; they scroll what doesn't fit
 
-   navBar->setMaxHeight(30);
-   footer->setMaxHeight(60);
-
-   _layout->layoutRatios = {1, 4, 1};
-   browser->layoutRatios = {1, 4};
-   _directoryTree = make_child<Tree>(_directoryScrollArea, "directoryTree");
+   _directoryTree = make_child<Tree>(getNode(), "directoryTree");
    _directoryTree->setAllowSelect(true);
    _directoryTree->setHideRoot(true);
+   _directoryTree->setSizeToContents(false);
+   //folders first, whichever way a column sorts
+   auto foldersFirst = [this](auto byKey){
+      return [this, byKey](const TreeItem& a, const TreeItem& b){
+         auto aPath = a.getMetaData<Path>(VAR_PATH), bPath = b.getMetaData<Path>(VAR_PATH);
+         bool aDir = aPath && aPath->isDirectory(), bDir = bPath && bPath->isDirectory();
+         if (aDir != bDir) return aDir;
+         return byKey(a, b);
+      };
+   };
+   auto byText = [](size_t column){
+      return [column](const TreeItem& a, const TreeItem& b){
+         auto at = a.getCellText(column), bt = b.getCellText(column);
+         for (auto& c : at) c = (char)std::tolower((unsigned char)c);
+         for (auto& c : bt) c = (char)std::tolower((unsigned char)c);
+         return at < bt;
+      };
+   };
+   auto byKey = [](size_t column){
+      return [column](const TreeItem& a, const TreeItem& b){return a.getSortKey(column) < b.getSortKey(column);};
+   };
+   _directoryTree->setColumns({
+      {.title = "Name", .stretch = true, .compare = foldersFirst(byText(NAME))},
+      {.title = "Date modified", .width = 130, .compare = foldersFirst(byKey(MODIFIED))},
+      {.title = "Type", .width = 100, .compare = foldersFirst(byText(TYPE))},
+      {.title = "Size", .width = 80, .align = Tree::Column::Align::RIGHT, .compare = foldersFirst(byKey(SIZE))},
+   });
+   _directoryTree->setSort(NAME, Tree::SortOrder::ASCENDING);
 
-   auto footerL = make_child<Layout>(footer, "footerL", Layout::LayoutDir::HORIZONTAL);
-   auto footerR = make_child<Layout>(footer, "footerR", Layout::LayoutDir::HORIZONTAL);
+   _fileNameLabel = make_child<Label>(getNode(), "fileNameLabel", "File name:");
+   _fileName = make_child<LineEdit>(getNode(), "fileName", "");
+   _typeCombo = make_child<ComboBox<int>>(getNode(), "typeCombo");
+   _refreshTypeCombo();
+   _btnOk = make_child<PushButton>(getNode(), "btnOk", "Open");
+   _btnCancel = make_child<PushButton>(getNode(), "btnCancel", "Cancel");
+   _btnOk->setEnabled(false);
 
-   _filterEnableCheckbox = make_child<CheckBox>(footerL, "_filterCheckbox", "");
-   _filterText = make_child<LineEdit>(footerL, "_filterText");
-   _filterText->setDefaultText("*");
-   _filterEnableCheckbox->setMaxHeight(theme->font->size);
-   _filterEnableCheckbox->setMaxWidth(40);
-   subscribe<CheckBox::ButtonToggleEvent>(_filterEnableCheckbox, [this](const auto& e){_on_filter_checkbox_toggle(e);});
-
-   _btnOk = make_child<PushButton>(footerR, "btnOk", "Ok");
-   _btnCancel = make_child<PushButton>(footerR, "btnCancel", "Cancel");
    _directoryTree->subscribe<Tree::EventItemSelected>(_directoryTree, [this](const Tree::EventItemSelected& e){_on_directory_item_selected(e);});
    _directoryTree->subscribe<Tree::EventItemDeselected>(_directoryTree, [this](const Tree::EventItemDeselected& e){_on_directory_item_deselected(e);});
    _directoryTree->subscribe<Tree::EventItemDoubleClicked>(_directoryTree, [this](const Tree::EventItemDoubleClicked& e){_on_directory_item_doubleClicked(e);});
    _systemBrowserTree->subscribe<Tree::EventItemSelected>(_systemBrowserTree, [this](const Tree::EventItemSelected& e){_on_system_item_selected(e);});
    _systemBrowserTree->subscribe<Tree::EventItemDeselected>(_systemBrowserTree, [this](const Tree::EventItemDeselected& e){_on_system_item_deselected(e);});
    _systemBrowserTree->subscribe<Tree::EventItemDoubleClicked>(_systemBrowserTree, [this](const Tree::EventItemDoubleClicked& e){_on_system_item_doubleClicked(e);});
-   _btnOk->setEnabled(false);
-
-   _btnBack = make_child<PushButton>(navBar, "btnBack", "<-");
-   _btnFwd = make_child<PushButton>(navBar, "btnForward", "->");
-   _btnUp = make_child<PushButton>(navBar, "btnUp", "^");
-   _addrBar = make_child<AddrBar>(navBar, "addrBar", _dir);
-   navBar->layoutRatios = {1,1,1,20};
-
    _addrBar->subscribe<AddrBar::EventAddrEntered>(_addrBar, [&](const AddrBar::EventAddrEntered& e){_on_addr_entered(e);});
    _btnOk->subscribe<PushButton::ButtonPressEvent>(_btnOk, [&](const PushButton::ButtonPressEvent& e){ _on_ok(e);});
    _btnCancel->subscribe<PushButton::ButtonPressEvent>(_btnCancel, [&](const PushButton::ButtonPressEvent& e){ _on_cancel(e);});
    _btnUp->subscribe<PushButton::ButtonPressEvent>(_btnUp, [&](const PushButton::ButtonPressEvent& e){ _on_up(e);});
    _btnFwd->subscribe<PushButton::ButtonPressEvent>(_btnFwd, [&](const PushButton::ButtonPressEvent& e){ _on_fwd(e);});
    _btnBack->subscribe<PushButton::ButtonPressEvent>(_btnBack, [&](const PushButton::ButtonPressEvent& e){ _on_back(e);});
+   subscribe<LineEdit::EventTextEntered>(_fileName, [this](const LineEdit::EventTextEntered&){_on_file_name_entered();});
+   subscribe<LineEdit::EventTextChanged>(_fileName, [this](const LineEdit::EventTextChanged& e){_btnOk->setEnabled(!e.newText.empty());});
+   subscribe<ComboBox<int>::EventComboBoxItemSelected>(_typeCombo, [this](const ComboBox<int>::EventComboBoxItemSelected& e){
+      //the first entry is the filter's types, when there is a filter; "All files" shows everything
+      _enableFilter = !_fileTypesFilter.empty() && e.itemIndex == 0;
+      refreshDirectoryContents();
+   });
 
-   //populate the system browser tree
+   //the places: the user's own folders, then the drives (or / elsewhere)
    {
-      _systemBrowserTree->setHideRoot(true);
-      _systemBrowserTree->setAllowSelect(true);
-      auto treeRoot = _systemBrowserTree->setRoot("...");
-      auto vipDirs = CrossPlatform::getRootFolders();
-      std::vector<string> mightExist;
-      mightExist.push_back(CrossPlatform::getUserDir());
-      mightExist.push_back(CrossPlatform::getUserLocalConfigDir());
-      mightExist.push_back(CrossPlatform::getUserLocalConfigDirApp());
-      mightExist.push_back(CrossPlatform::getExeDir());
-      while (!mightExist.empty()){
-         Directory d(mightExist.back());
-         if (d.exists()){
-            vipDirs.push_back(mightExist.back());
-         }
-         mightExist.pop_back();
-      }
-      for (const auto& dir : vipDirs){
-         auto text = dir;
-         if (dir.size() > 18) text = Directory(dir).tail();
+      auto treeRoot = _systemBrowserTree->setRoot("places");
+      auto addPlace = [&](const std::string& text, const std::string& dir){
+         if (dir.empty() || !Directory(dir).exists()) return;
          auto item = treeRoot->push_back(text);
          item->setMetaData<Path>(VAR_PATH, dir);
+      };
+      auto home = CrossPlatform::getUserDir();
+      for (const auto& folder : {"Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"}) {
+         auto path = Path(home);
+         path /= std::string(folder);
+         addPlace(folder, path.str());
+      }
+      addPlace(Path(home).tail(), home);
+      for (const auto& root : CrossPlatform::getRootFolders()) {
+         auto text = root;
+         #ifdef _WIN32
+         //"C:\" as Explorer names a drive it doesn't know the label of
+         if (text.size() >= 2 && text[1] == ':') text = "Drive (" + text.substr(0, 2) + ")";
+         #endif
+         addPlace(text, root);
       }
    }
 
@@ -138,80 +278,76 @@ void FileBrowser::_init() {
       _setCurrentDirectory(Directory(CrossPlatform::getUserDir()));
    }
 
-   //subscribe to filter text updates
-   auto filterTextUpdateCB = [&](const auto& e){
-      auto text = _filterText->getText();
-      _fileTypesFilter.clear();
-      //try to split it
-      if (auto split = string_tools::split(text, ","); !split.empty() && split[0] != "*"){
-         //if it makes sense, apply it to the filters
-         for (const auto& value : split){
-            _fileTypesFilter.push_back(string_tools::lrstrip(value));
-         }
-      }
-      refreshDirectoryContents();
-   };
-   subscribe<LineEdit::EventTextEntered>(_filterText, filterTextUpdateCB);
-
-   setMinSize(800,600);
+   setMinSize(640, 420);
    setVisible(false);
+   _on_rect_changed();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void FileBrowser::_refreshTypeCombo() {
+   _typeCombo->clear();
+   if (!_fileTypesFilter.empty()) {
+      std::string types;
+      for (const auto& ext : _fileTypesFilter) {
+         if (!types.empty()) types += ";";
+         types += "*" + (ext.starts_with(".") ? ext : "." + ext);
+      }
+      _typeCombo->addItem("Files (" + types + ")");
+   }
+   _typeCombo->addItem("All files (*.*)");
+   _typeCombo->setCurrentIndex(_enableFilter || _fileTypesFilter.empty() ? 0 : 1);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::refreshDirectoryContents() {
-   vector<Directory> dirs;
-   vector<File> files;
    _directoryTree->setRoot(_directoryTree->createItem(_dir.str(), std::make_optional(std::pair<std::string, Path>(VAR_PATH, _dir))));
    auto parentItem = _directoryTree->getRoot().value();
-   auto itemPath = parentItem->getMetaData<Path>(VAR_PATH);
-   if (!itemPath){
-      Logger::error() << "Directory entry " + parentItem->getText() + " did not have a directory associated with it";
-      return;
-   }
-   auto contents = Directory(itemPath.value()).listContents();
+   auto contents = Directory(_dir).listContents();
    if (!contents.second.empty()) Directory::logfsError(Logger::error(), contents.second); //log errors
    for (const auto& entry : contents.first) {
-      if (entry.isDirectory()){
-         dirs.emplace_back(entry);
-      } else if (entry.isRegularFile()){
-         files.emplace_back(entry);
-      }
-   }
-   for (const auto& dir : dirs){
-      parentItem->push_back(_directoryTree->createItem(dir.tail() + FILESYSTEM_PATH_SEP));
-      parentItem->back()->setMetaData<Path>(VAR_PATH, dir);
-   }
-   for (const auto& file : files){
+      bool isDir = entry.isDirectory();
+      if (!isDir && !entry.isRegularFile()) continue;
+      auto name = entry.tail();
       //apply type filter
-      if (_enableFilter && !_fileTypesFilter.empty() && _fileTypesFilter[0] != "*") {
+      if (!isDir && _enableFilter && !_fileTypesFilter.empty() && _fileTypesFilter[0] != "*") {
          bool showFile = false;
          for (const auto& ext: _fileTypesFilter) {
-            if (file.tail().ends_with(ext)) {
+            if (name.ends_with(ext)) {
                showFile = true;
                break;
             }
          }
          if (!showFile) continue;
       }
-      parentItem->push_back(_directoryTree->createItem(file.tail()));
-      parentItem->back()->setMetaData<Path>(VAR_PATH, file);
+      auto item = parentItem->push_back(_directoryTree->createItem(name));
+      item->setMetaData<Path>(VAR_PATH, entry);
+      auto [modified, modifiedSeconds] = modifiedText(entry.str());
+      item->setCell(MODIFIED, modified, modifiedSeconds);
+      if (isDir) {
+         item->setCell(TYPE, "File folder");
+      } else {
+         item->setCell(TYPE, typeText(name));
+         std::error_code ec;
+         auto bytes = std::filesystem::file_size(entry.str(), ec);
+         if (!ec) item->setCell(SIZE, sizeText(bytes), (int64_t)bytes);
+      }
    }
-   auto size = _directoryTree->measureContents();
-   _directoryTree->setSize(size);
-   if (!_fileTypesFilter.empty()) _filterText->setText("*"+string_tools::join(",*", _fileTypesFilter));
-   _filterText->setEnabled(!_filterEnableCheckbox->getChecked());
+   _directoryTree->resort();
+   _fileName->setText("");
+   _btnOk->setEnabled(false);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_on_directory_item_selected(const Tree::EventItemSelected& event) {
-   Logger::info() << "Selected item " << *event.item << endl;
+   //a file's name goes in the file name field; a folder is opened by a double click or Open
+   auto path = event.item->getMetaData<Path>(VAR_PATH);
+   if (path && path->isRegularFile()) _fileName->setText(event.item->getText());
    _btnOk->setEnabled(true);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void FileBrowser::_on_directory_item_deselected(const Tree::EventItemDeselected& event) {
-   Logger::info() << "Deselected item " << *event.item << endl;
-   _btnOk->setEnabled(false);
+void FileBrowser::_on_directory_item_deselected(const Tree::EventItemDeselected&) {
+   _btnOk->setEnabled(!_fileName->getText().empty());
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -220,14 +356,18 @@ void FileBrowser::_on_directory_item_doubleClicked(const Tree::EventItemDoubleCl
       auto dir = metaData.value();
       if (dir.isDirectory()){
          setCurrentDirectory(dir);
+      } else {
+         _accept(e.item);
       }
    }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_on_system_item_selected(const Tree::EventItemSelected& event) {
-//   Logger::info() << "Selected item " << *event.item << endl;
-//   _btnOk->setEnabled(true);
+   //a place opens with one click, as in the system's dialog
+   if (auto path = event.item->getMetaData<Path>(VAR_PATH); path && path->isDirectory() && Directory(path.value()) != _dir) {
+      setCurrentDirectory(path.value());
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -280,21 +420,47 @@ void FileBrowser::_on_fwd(const PushButton::ButtonPressEvent&) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_on_ok(const PushButton::ButtonPressEvent &) {
+   //a typed name wins over the selection (they're the same when the name came from selecting)
+   if (!_fileName->getText().empty()) {
+      _on_file_name_entered();
+      return;
+   }
+   if (auto selected = _directoryTree->getSelected()) {
+      auto path = selected.value()->getMetaData<Path>(VAR_PATH);
+      if (path && path->isDirectory()) setCurrentDirectory(path.value()); //Open on a folder goes into it
+      else _accept(selected.value());
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void FileBrowser::_accept(TreeItem* item) {
    close();
-   if (auto value = _directoryTree->getSelected()) publish(EventOk(this, _directoryTree->getSelected().value()));
+   publish(EventOk(this, item));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void FileBrowser::_on_file_name_entered() {
+   auto name = _fileName->getText();
+   if (name.empty()) return;
+   //a path of its own (a folder to go to), or a name in this folder
+   Path typed(name);
+   if (typed.isDirectory()) {
+      setCurrentDirectory(typed);
+      return;
+   }
+   for (const auto& item : _directoryTree->getRoot().value()->getChildren()) {
+      if (item->getText() != name) continue;
+      auto path = item->getMetaData<Path>(VAR_PATH);
+      if (path && path->isDirectory()) setCurrentDirectory(path.value());
+      else _accept(item.get());
+      return;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void FileBrowser::_on_cancel(const PushButton::ButtonPressEvent &) {
    close();
    publish(EventCancelled(this));
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
-void FileBrowser::_on_filter_checkbox_toggle(const CheckBox::ButtonToggleEvent& e) {
-   _enableFilter = e.button().getDown();
-   _filterText->setEnabled(_enableFilter);
-   refreshDirectoryContents();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

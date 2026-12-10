@@ -330,7 +330,7 @@ int main(int argc, char** argv) {
    auto fileBrowser = make_child<FileBrowser>(root, "fileBrowser");
    auto placeFileBrowser = [fileBrowser, root](){
       Size<float> size = {std::min(900.0f, root->getWidth() - 40), std::min(640.0f, root->getHeight() - 40)};
-      fileBrowser->setRect({(root->getWidth() - size.x) / 2, (root->getHeight() - size.y) / 2, size.x, size.y});
+      fileBrowser->setRect({std::round((root->getWidth() - size.x) / 2), std::round((root->getHeight() - size.y) / 2), size.x, size.y});
    };
    fileBrowser->subscribe<DropDownMenu::EventItemSelected>(fileMenu, [fileBrowser, placeFileBrowser](const DropDownMenu::EventItemSelected& e){
       if (e.item->getText() != "Open file...") return;
