@@ -14,6 +14,7 @@ ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers,
       _owners.push_back({colliderIndex});
    }
    _dirty = true;
+   _revision++;
    return id;
 }
 
@@ -94,6 +95,7 @@ bool PhysicsWorld3D::remove(ColliderId id) {
    for (size_t i = removedIndex; i < _colliders.size(); i++) _colliders[i].firstTriangle -= count;
    for (auto& owner : _owners) if (owner.collider > removedIndex) owner.collider--;
    _dirty = true;
+   _revision++;
    return true;
 }
 
@@ -104,7 +106,9 @@ void PhysicsWorld3D::clear() {
    _triangles.clear();
    _owners.clear();
    _tree.clear();
+   _activeEdges.clear();
    _dirty = false;
+   _revision++;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -125,7 +129,58 @@ void PhysicsWorld3D::rebuildIfNeeded() const {
    std::vector<Aabb> boxes(_triangles.size());
    for (size_t i = 0; i < _triangles.size(); i++) boxes[i] = _triangles[i].bounds();
    _tree.build(boxes);
+   // Each collider's edges: those its triangles share at a flat or hollow fold are seams; the rest are real edges. An
+   // edge's ends must be the same points in both triangles (as a mesh of shared vertices has them).
+   _activeEdges.assign(_triangles.size(), 7);
+   struct Side {V3 lo, hi; uint32_t triangle; uint8_t edge;};
+   auto before = [](const V3& a, const V3& b){return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;};
+   auto far = [](const Triangle& t, uint8_t edge){return edge == 0 ? t.c : edge == 1 ? t.a : t.b;}; //the corner off it
+   std::vector<Side> sides;
+   for (const Collider& c : _colliders) {
+      sides.clear();
+      for (uint32_t t = c.firstTriangle; t < c.firstTriangle + c.triangleCount; t++) {
+         const std::array<V3, 3> v{_triangles[t].a, _triangles[t].b, _triangles[t].c};
+         for (uint8_t e = 0; e < 3; e++) {
+            const V3& p = v[e];
+            const V3& q = v[(e + 1) % 3];
+            sides.push_back(before(p, q) ? Side{p, q, t, e} : Side{q, p, t, e});
+         }
+      }
+      std::sort(sides.begin(), sides.end(), [&](const Side& a, const Side& b){
+         if (a.lo != b.lo) return before(a.lo, b.lo);
+         if (a.hi != b.hi) return before(a.hi, b.hi);
+         return a.triangle != b.triangle ? a.triangle < b.triangle : a.edge < b.edge;
+      });
+      for (size_t i = 0; i < sides.size();) {
+         size_t j = i;
+         while (j < sides.size() && sides[j].lo == sides[i].lo && sides[j].hi == sides[i].hi) j++;
+         if (j - i == 2) { //(one triangle alone, or three or more: left as edges)
+            const Side& s = sides[i];
+            const Side& o = sides[i + 1];
+            const Triangle& a = _triangles[s.triangle];
+            const Triangle& b = _triangles[o.triangle];
+            const V3 na = a.normal(), nb = b.normal();
+            const bool flat = na.dot(nb) > 0.9995f; //(within about 2 degrees)
+            const bool hollow = na.dot(far(b, o.edge) - a.a) > 0 && nb.dot(far(a, s.edge) - b.a) > 0;
+            if (flat || hollow) {
+               _activeEdges[s.triangle] &= (uint8_t)~(1u << s.edge);
+               _activeEdges[o.triangle] &= (uint8_t)~(1u << o.edge);
+            }
+         }
+         i = j;
+      }
+   }
    _dirty = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::trianglesIn(const Aabb& box, std::vector<uint32_t>& out, uint32_t mask) const {
+   rebuildIfNeeded();
+   out.clear();
+   _tree.query(box, [&](uint32_t t){
+      if (ownerOf(t).layers & mask && _triangles[t].bounds().overlaps(box)) out.push_back(t);
+   });
+   std::sort(out.begin(), out.end());
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

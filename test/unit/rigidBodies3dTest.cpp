@@ -1,0 +1,487 @@
+// Rigid bodies: convex hulls' mass and where they touch, and the solver: coming to rest and sleeping, stacks standing,
+// friction on slopes, bouncing, tipping, momentum, sliding over a tiled floor without catching, not going through the
+// floor when fast, waking, and all of it the same every time.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <numbers>
+#include "RigidBodies3D.h"
+#include "UnitTest.h"
+
+using namespace ReyEngine;
+using namespace ReyEngine::Physics3D;
+using UnitTest::near;
+
+namespace {
+   constexpr float DT = 1.f / 120;
+   constexpr float PI = std::numbers::pi_v<float>;
+
+   /// a flat floor at y 0, in tiles of size (two triangles each, sharing their corners), n by n about the origin
+   std::vector<Triangle> tiledFloor(int n, float size, float y = 0){
+      std::vector<Triangle> out;
+      const float start = -n * size / 2;
+      for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
+         const float x = start + (float)i * size, z = start + (float)j * size;
+         const V3 a(x, y, z), b(x, y, z + size), c(x + size, y, z + size), d(x + size, y, z);
+         out.push_back({a, b, d});
+         out.push_back({d, b, c});
+      }
+      return out;
+   }
+   /// a plane through the origin, tilted about z by an angle (rising towards -x), as two big triangles
+   std::vector<Triangle> slope(float angle, float half = 20){
+      const Mat3 r = Quat::axisAngle({0, 0, 1}, angle).matrix();
+      const V3 a = r * V3(-half, 0, -half), b = r * V3(-half, 0, half), c = r * V3(half, 0, half), d = r * V3(half, 0, -half);
+      return {{a, b, d}, {d, b, c}};
+   }
+   BodyDef boxAt(const V3& center, const V3& half, const Mat3& rotation = {}){
+      BodyDef def;
+      def.parts.push_back(ConvexHull3D::box(half).transformed(rotation, center));
+      return def;
+   }
+   void run(RigidBodies3D& bodies, float seconds){
+      for (int i = 0; i < (int)(seconds / DT + 0.5f); i++) bodies.step(DT);
+   }
+   bool finite(const RigidBody3D& b){
+      return std::isfinite(b.position.x) && std::isfinite(b.position.y) && std::isfinite(b.position.z) && std::isfinite(b.orientation.w);
+   }
+   /// how far it's turned from how it started (radians)
+   float tilt(const RigidBody3D& b){return std::acos(std::clamp((b.rotation.trace() - 1) / 2, -1.f, 1.f));}
+   /// how tall it stands
+   float height(const RigidBody3D& b){return b.bounds.hi.y - b.bounds.lo.y;}
+}
+
+int main(){
+   {  // a box's mass: volume, middle, and second moment, as by hand
+      const auto box = ConvexHull3D::box({1, 2, 3}, {5, -1, 2});
+      CHECK(box.vertices.size() == 8 && box.faces.size() == 6 && box.edges.size() == 12);
+      CHECK(near(box.volume(), 48, 1e-3));
+      const V3 c = box.centroid();
+      CHECK(near(c.x, 5, 1e-4) && near(c.y, -1, 1e-4) && near(c.z, 2, 1e-4));
+      const Mat3 s = box.secondMoment(); //∫x² = V a²/3, for half sizes a
+      CHECK(near(s.r0.x, 16, 1e-2) && near(s.r1.y, 64, 1e-2) && near(s.r2.z, 144, 5e-2));
+      CHECK(near(s.r0.y, 0, 1e-2) && near(s.r0.z, 0, 1e-2) && near(s.r1.z, 0, 1e-2));
+      for (const auto& e : box.edges) CHECK(e.left != e.right);
+      for (const auto& f : box.faces) for (uint32_t v : f.vertices) CHECK(near(f.normal.dot(box.vertices[v]), f.offset, 1e-5));
+      // turned, the same volume, and its moment turned with it
+      const Mat3 r = Quat::axisAngle(V3(1, 2, 3).normalize().value(), 0.7f).matrix();
+      const auto turned = box.transformed(r, {1, 1, 1});
+      CHECK(near(turned.volume(), 48, 1e-2));
+      const Mat3 expect = r * s * r.transposed(), got = turned.secondMoment();
+      CHECK(near(got.r0.x, expect.r0.x, 0.1) && near(got.r1.z, expect.r1.z, 0.1) && near(got.r2.y, expect.r2.y, 0.1));
+      // a tetrahedron's middle is its corners' average
+      const V3 o(0, 0, 0), x(1, 0, 0), y(0, 1, 0), z(0, 0, 1);
+      const auto tet = ConvexHull3D::fromPolygons({{o, y, x}, {o, x, z}, {o, z, y}, {x, y, z}});
+      CHECK(tet.has_value() && tet->edges.size() == 6);
+      CHECK(tet && near(tet->volume(), 1.0 / 6, 1e-5) && near(tet->centroid().x, 0.25, 1e-5));
+      // flat, or not closed: no hull
+      CHECK(!ConvexHull3D::fromPolygons({{o, x, y}, {o, y, x}}).has_value());
+   }
+   {  // rotations: the quaternion and its matrix agree, and turning steadily lands where it should
+      const Quat q = Quat::axisAngle(V3(0.3f, -1, 0.5f).normalize().value(), 1.1f);
+      const V3 p(0.4f, 2, -1.5f), a = q.rotate(p), b = q.matrix() * p;
+      CHECK(near(a.x, b.x, 1e-5) && near(a.y, b.y, 1e-5) && near(a.z, b.z, 1e-5));
+      Quat spun;
+      for (int i = 0; i < 120; i++) spun = spun.integrated({0, PI / 2, 0}, DT);
+      const V3 x = spun.rotate({1, 0, 0}); //a quarter turn about y: x goes to -z
+      CHECK(near(x.x, 0, 1e-3) && near(x.z, -1, 1e-3));
+      const auto inv = q.matrix().inverse();
+      CHECK(inv && near((*inv * q.matrix()).r1.y, 1, 1e-5) && near((*inv).r0.y, q.matrix().r1.x, 1e-5));
+   }
+   {  // two boxes, one resting on the other: four points, the face's normal, their gap
+      const auto a = ConvexHull3D::box({1, 0.5f, 1});
+      const auto b = ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {0.2f, 1.01f, 0.1f});
+      const auto m = collide(a, b, 0.02f);
+      CHECK(m && m->count == 4 && near(m->normal.y, 1, 1e-5));
+      if (m) for (uint32_t i = 0; i < m->count; i++) CHECK(near(m->points[i].separation, 0.01, 1e-4));
+      // the other way round, the normal turns over
+      const auto back = collide(b, a, 0.02f);
+      CHECK(back && back->count == 4 && near(back->normal.y, -1, 1e-5));
+      // too far apart: nothing; overlapping: negative
+      CHECK(!collide(a, ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {0, 1.1f, 0}), 0.02f));
+      const auto deep = collide(a, ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {0, 0.9f, 0}), 0.02f);
+      CHECK(deep && deep->count == 4 && near(deep->points[0].separation, -0.1, 1e-4));
+      // more than four (an octagon-ish prism on a box) cut to four, spread wide
+      const auto prism = ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {0, 1, 0}).transformed(Quat::axisAngle({0, 1, 0}, PI / 8).matrix(), {0, 0, 0});
+      const auto turned = collide(ConvexHull3D::box({0.5f, 0.5f, 0.5f}), prism, 0.02f);
+      CHECK(turned && turned->count == 4);
+   }
+   {  // edge across edge: two boxes, each turned onto an edge, crossed: one point, between the edges
+      const auto lower = ConvexHull3D::box({0.5f, 0.5f, 0.5f}).transformed(Quat::axisAngle({1, 0, 0}, PI / 4).matrix(), {});
+      const float top = std::sqrt(0.5f);
+      const auto upper = ConvexHull3D::box({0.5f, 0.5f, 0.5f}).transformed(Quat::axisAngle({0, 0, 1}, PI / 4).matrix(), {0, 2 * top + 0.01f, 0});
+      const auto m = collide(lower, upper, 0.02f);
+      CHECK(m && m->count == 1 && near(m->normal.y, 1, 1e-4));
+      if (m) CHECK(near(m->points[0].separation, 0.01, 1e-4) && near(m->points[0].point.y, top + 0.005, 1e-3));
+   }
+   {  // a box on a triangle: from its front only
+      const Triangle t{{-5, 0, -5}, {-5, 0, 5}, {5, 0, -5}};
+      const auto box = ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {-1, 0.51f, -1});
+      const auto m = collide(t, 7, box, 0.02f);
+      CHECK(m && m->count == 4 && near(m->normal.y, 1, 1e-5) && near(m->points[0].separation, 0.01, 1e-4));
+      CHECK(!collide(t, 7, ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {-1, -0.6f, -1}), 0.02f)); //(behind)
+      CHECK(!collide(t, 7, ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {-1, 0.6f, -1}), 0.02f));  //(above)
+   }
+   {  // a tiled floor's seams aren't edges; a box's corners are
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(4, 1));
+      int seams = 0, edges = 0;
+      for (uint32_t i = 0; i < 32; i++) for (int e = 0; e < 3; e++) (world.activeEdges(i) >> e & 1 ? edges : seams)++;
+      CHECK(edges == 16 && seams == 80); //only the rim's 16 sides are edges
+      PhysicsWorld3D cube;
+      cube.addStaticBox(Aabb{{-1, -1, -1}, {1, 1, 1}});
+      int active = 0, total = 0;
+      for (uint32_t i = 0; i < 12; i++) for (int e = 0; e < 3; e++) {total++; active += cube.activeEdges(i) >> e & 1;}
+      CHECK(active == 24 && total == 36); //its twelve edges, both sides; the faces' diagonals are seams
+      std::vector<uint32_t> found;
+      world.trianglesIn(Aabb{{-0.5f, -0.1f, -0.5f}, {0.5f, 0.1f, 0.5f}}, found);
+      CHECK(!found.empty() && found.size() < 32 && std::is_sorted(found.begin(), found.end()));
+      const uint64_t revision = world.staticRevision();
+      world.addStaticMesh(tiledFloor(1, 1, 3));
+      CHECK(world.staticRevision() != revision);
+   }
+   {  // a compound body: its centre of mass is its parts', weighed
+      RigidBodies3D bodies;
+      BodyDef def;
+      def.parts.push_back(ConvexHull3D::box({1, 0.5f, 0.5f}, {0, 0, 0}));  //volume 2
+      def.parts.push_back(ConvexHull3D::box({0.5f, 0.5f, 0.5f}, {3, 0, 0})); //volume 1
+      def.density = 100;
+      const BodyId id = bodies.add(def);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b && near(b->mass, 300, 1e-2) && near(b->position.x, 1, 1e-4));
+      CHECK(bodies.add(BodyDef{}) == NO_BODY);
+   }
+   {  // dropped on the floor: it lands, comes to rest flat, and sleeps
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      RigidBodies3D bodies(&world);
+      const BodyId id = bodies.add(boxAt({0.3f, 2, -0.2f}, {0.5f, 0.5f, 0.5f}, Quat::axisAngle(V3(1, 0, 1).normalize().value(), 0.3f).matrix()));
+      run(bodies, 4);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b && finite(*b) && b->asleep);
+      CHECK(b && near(b->position.y, 0.5, 0.01) && near(height(*b), 1, 0.01)); //flat on a face
+      CHECK(bodies.awakeCount() == 0);
+      // woken where it is, it falls asleep again without going anywhere
+      const V3 at = b->position;
+      bodies.wake(Aabb{{-1, -1, -1}, {1, 1, 1}});
+      CHECK(bodies.awakeCount() == 1);
+      run(bodies, 2);
+      b = bodies.find(id);
+      CHECK(b->asleep && (b->position - at).magnitude() < 0.005f);
+      // and a ray finds it
+      const auto hit = bodies.raycast({0.3f, 5, -0.2f}, {0, -1, 0}, 10);
+      CHECK(hit && hit->body == id && near(hit->distance, 4, 0.01) && near(hit->normal.y, 1, 1e-3));
+      CHECK(!bodies.raycast({5, 5, 5}, {0, -1, 0}, 10));
+   }
+   {  // a stack of five stands, for ten seconds, and sleeps
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      RigidBodies3D bodies(&world);
+      std::vector<BodyId> ids;
+      for (int i = 0; i < 5; i++) ids.push_back(bodies.add(boxAt({0, 0.5f + 1.0f * (float)i, 0}, {0.5f, 0.5f, 0.5f})));
+      run(bodies, 10);
+      for (int i = 0; i < 5; i++) {
+         const RigidBody3D* b = bodies.find(ids[(size_t)i]);
+         CHECK(b && finite(*b));
+         CHECK(near(b->position.y, 0.5 + i, 0.03) && std::fabs(b->position.x) < 0.02f && std::fabs(b->position.z) < 0.02f);
+         CHECK(tilt(*b) < 0.02f);
+      }
+      CHECK(bodies.awakeCount() == 0);
+      // the bottom one taken away: the rest wake and fall
+      bodies.remove(ids[0]);
+      CHECK(bodies.awakeCount() >= 1);
+      run(bodies, 4);
+      CHECK(near(bodies.find(ids[1])->position.y, 0.5, 0.03));
+      CHECK(near(bodies.find(ids[4])->position.y, 3.5, 0.06));
+   }
+   {  // friction: a box on a slope stays put while tan(angle) < μ, and slides when it's more
+      auto slide = [](float angle, float friction){
+         PhysicsWorld3D world;
+         world.addStaticMesh(slope(angle));
+         RigidBodies3D bodies(&world);
+         const Mat3 r = Quat::axisAngle({0, 0, 1}, angle).matrix();
+         BodyDef def = boxAt(r * V3(0, 0.5f, 0), {0.5f, 0.5f, 0.5f}, r);
+         def.friction = friction;
+         const BodyId id = bodies.add(def);
+         const V3 start = bodies.find(id)->position;
+         run(bodies, 2);
+         return (bodies.find(id)->position - start).magnitude();
+      };
+      const float mu = 0.6f; //tan 31°
+      CHECK(slide(20 * PI / 180, mu) < 0.01f);
+      CHECK(slide(28 * PI / 180, mu) < 0.01f);
+      const float s = slide(40 * PI / 180, mu); //a = g (sin − μ cos) = 1.80: 3.6 m in 2 s
+      CHECK(near(s, 0.5 * 9.81 * (std::sin(40 * PI / 180) - mu * std::cos(40 * PI / 180)) * 4, 0.3));
+      CHECK(near(slide(10 * PI / 180, 0), 0.5 * 9.81 * std::sin(10 * PI / 180) * 4, 0.15)); //(without friction, anything slides)
+   }
+   {  // bouncing: back up to restitution² of the height it fell (less a little for the air)
+      for (float e : {0.f, 0.5f, 0.8f}) {
+         PhysicsWorld3D world;
+         world.addStaticMesh(tiledFloor(4, 4));
+         RigidBodies3D bodies(&world);
+         BodyDef def = boxAt({0, 2.5f, 0}, {0.5f, 0.5f, 0.5f});
+         def.restitution = e;
+         const BodyId id = bodies.add(def);
+         float landed = 0, highest = 0;
+         bool down = false;
+         for (int i = 0; i < 360; i++) {
+            bodies.step(DT);
+            const RigidBody3D* b = bodies.find(id);
+            if (!down && b->velocity.y >= 0) {down = true; landed = i;}
+            if (down) highest = std::max(highest, b->position.y - 0.5f);
+            if (down && b->velocity.y < 0 && i > landed + 5) break;
+         }
+         CHECK(near(highest, e * e * 2, 0.12));
+      }
+   }
+   {  // tipping: a tall box leaned past its corner falls over; leaned less, it rights itself
+      auto leaned = [](float angle){
+         PhysicsWorld3D world;
+         world.addStaticMesh(tiledFloor(8, 2));
+         RigidBodies3D bodies(&world);
+         const Mat3 r = Quat::axisAngle({0, 0, 1}, angle).matrix();
+         const V3 corner(0.1f, -0.5f, 0); //the edge it's on stays on the floor
+         const BodyId id = bodies.add(boxAt(V3(0, 0, 0) - r * corner, {0.1f, 0.5f, 0.1f}, r));
+         run(bodies, 4);
+         return *bodies.find(id);
+      };
+      // its centre's over its edge at atan(0.1/0.5) = 11.3°
+      const RigidBody3D upright = leaned(-8 * PI / 180), fallen = leaned(-16 * PI / 180);
+      CHECK(near(upright.position.y, 0.5, 0.02) && near(height(upright), 1, 0.01));
+      CHECK(near(fallen.position.y, 0.1, 0.02) && near(height(fallen), 0.2, 0.01));
+   }
+   {  // in empty space: momentum kept through a collision, and a spinning cube spins on
+      RigidSettings free;
+      free.gravity = {};
+      free.linearDamping = free.angularDamping = 0;
+      RigidBodies3D bodies(nullptr, free);
+      BodyDef a = boxAt({-2, 0, 0}, {0.5f, 0.5f, 0.5f});
+      a.velocity = {3, 0, 0};
+      a.restitution = 0.5f;
+      BodyDef b = boxAt({2, 0.3f, 0.1f}, {0.3f, 0.3f, 0.3f});
+      b.velocity = {-1, 0, 0};
+      b.density = 3000;
+      const BodyId ia = bodies.add(a), ib = bodies.add(b);
+      auto momentum = [&]{
+         const RigidBody3D *x = bodies.find(ia), *y = bodies.find(ib);
+         return x->velocity * x->mass + y->velocity * y->mass;
+      };
+      const V3 before = momentum();
+      bool touched = false;
+      for (int i = 0; i < 240; i++) {bodies.step(DT); touched |= !bodies.contacts().empty();}
+      const V3 after = momentum();
+      CHECK(touched && bodies.find(ia)->velocity.x < 3);
+      CHECK((after - before).magnitude() < 1e-3f * before.magnitude());
+
+      RigidBodies3D spin(nullptr, free);
+      BodyDef c = boxAt({0, 0, 0}, {0.5f, 0.5f, 0.5f});
+      c.angularVelocity = {0, PI, 0};
+      const BodyId ic = spin.add(c);
+      run(spin, 1); //half a turn: x points to -x
+      const RigidBody3D* s = spin.find(ic);
+      CHECK(near(s->angularVelocity.y, PI, 1e-5) && near(s->rotation.r0.x, -1, 1e-3));
+      CHECK(!s->asleep);
+   }
+   {  // sliding fast over a tiled floor (without friction): it doesn't catch on the seams, or hop
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(20, 0.5f));
+      RigidBodies3D bodies(&world);
+      BodyDef def = boxAt({-4, 0.25f, 0.1f}, {0.25f, 0.25f, 0.25f});
+      def.friction = 0;
+      def.velocity = {6, 0, 0};
+      const BodyId id = bodies.add(def);
+      float highest = 0, slowest = 6, turned = 0;
+      for (int i = 0; i < 120; i++) {
+         bodies.step(DT);
+         const RigidBody3D* b = bodies.find(id);
+         highest = std::max(highest, b->position.y);
+         slowest = std::min(slowest, b->velocity.x);
+         turned = std::max(turned, tilt(*b));
+      }
+      CHECK(highest < 0.255f && slowest > 5.8f && turned < 0.01f);
+   }
+   {  // dropped from twenty metres, small and fast, it doesn't go through the floor
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(2, 4));
+      RigidBodies3D bodies(&world);
+      BodyDef def = boxAt({0, 20, 0}, {0.05f, 0.05f, 0.05f});
+      def.velocity = {0, -30, 0};
+      const BodyId id = bodies.add(def);
+      float lowest = 100;
+      for (int i = 0; i < 360; i++) {bodies.step(DT); lowest = std::min(lowest, bodies.find(id)->position.y);}
+      CHECK(lowest > 0.03f && near(bodies.find(id)->position.y, 0.05, 0.01));
+      // thrown at a wall (a box of the level) at 100 m/s, it stops there
+      PhysicsWorld3D walled;
+      walled.addStaticMesh(tiledFloor(4, 10));
+      walled.addStaticBox(Aabb{{5, 0, -5}, {5.2f, 5, 5}});
+      RigidBodies3D thrown(&walled);
+      BodyDef bullet = boxAt({0, 1, 0}, {0.05f, 0.05f, 0.05f});
+      bullet.velocity = {100, 0, 0};
+      const BodyId ib = thrown.add(bullet);
+      run(thrown, 1);
+      CHECK(thrown.find(ib)->position.x < 5);
+   }
+   {  // started overlapping (as pieces broken off something may be), they're eased apart, not thrown
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      RigidBodies3D bodies(&world);
+      const BodyId low = bodies.add(boxAt({0, 0.4f, 0}, {0.5f, 0.5f, 0.5f})); //(0.1 into the floor)
+      const BodyId high = bodies.add(boxAt({0.2f, 1.2f, 0}, {0.5f, 0.5f, 0.5f})); //(0.2 into the other)
+      float fastest = 0;
+      for (int i = 0; i < 240; i++) {
+         bodies.step(DT);
+         for (const auto& b : bodies.bodies()) fastest = std::max(fastest, b.velocity.magnitude());
+      }
+      CHECK(fastest < 0.5f);
+      CHECK(near(bodies.find(low)->position.y, 0.5, 0.01) && near(bodies.find(high)->position.y, 1.5, 0.02));
+   }
+   {  // a body resting on one that sleeps wakes when it's hit
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      RigidBodies3D bodies(&world);
+      const BodyId resting = bodies.add(boxAt({0, 0.5f, 0}, {0.5f, 0.5f, 0.5f}));
+      run(bodies, 2);
+      CHECK(bodies.find(resting)->asleep);
+      BodyDef ball = boxAt({-3, 0.5f, 0}, {0.2f, 0.2f, 0.2f});
+      ball.velocity = {10, 0, 0};
+      ball.density = 5000;
+      bodies.add(ball);
+      run(bodies, 0.5f);
+      CHECK(bodies.find(resting)->position.x > 0.05f);
+      // an impulse wakes and moves it too
+      run(bodies, 4);
+      const float x = bodies.find(resting)->position.x;
+      bodies.applyImpulse(resting, {0, 0, 2000}, bodies.find(resting)->position);
+      CHECK(!bodies.find(resting)->asleep);
+      run(bodies, 1);
+      CHECK(bodies.find(resting)->position.z > 0.1f && near(bodies.find(resting)->position.x, x, 0.1));
+   }
+   {  // pushed slowly off a ledge (a box of the level), it tips over the edge and lands below, rather than hanging on
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 4));
+      world.addStaticBox(Aabb{{-4, 0, -2}, {0, 1, 2}});
+      RigidBodies3D bodies(&world);
+      BodyDef def = boxAt({-0.6f, 1.25f, 0}, {0.25f, 0.25f, 0.25f});
+      def.velocity = {3.5f, 0, 0}; //(slowing at μg, 5.9 m/s², it goes a metre)
+      const BodyId id = bodies.add(def);
+      run(bodies, 3);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b->position.x > 0.25f && near(b->position.y, 0.25, 0.01) && near(height(*b), 0.5, 0.01));
+   }
+   {  // in a groove (two slopes meeting, one mesh): it rests in the bottom, on both, without catching on the fold
+      PhysicsWorld3D world;
+      const float h = 2;
+      world.addStaticMesh({{{-h, h, -h}, {-h, h, h}, {0, 0, -h}}, {{0, 0, -h}, {-h, h, h}, {0, 0, h}},
+                           {{0, 0, -h}, {0, 0, h}, {h, h, -h}}, {{h, h, -h}, {0, 0, h}, {h, h, h}}});
+      CHECK(world.activeEdges(1) >> 2 == 0 || (world.activeEdges(1) & 2) == 0); //(the fold's a seam)
+      RigidBodies3D bodies(&world);
+      const Mat3 r = Quat::axisAngle({0, 0, 1}, PI / 4).matrix(); //a cube on its edge, fitting the groove
+      const BodyId id = bodies.add(boxAt({0.3f, 1.5f, 0}, {0.3f, 0.3f, 0.3f}, r));
+      run(bodies, 4);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b->asleep && std::fabs(b->position.x) < 0.01f && near(b->position.y, 0.3 * std::sqrt(2), 0.01));
+      // and a box sliding along it, down the middle, doesn't stop at the triangles' joins
+      BodyDef slider = boxAt({0, 1, -1.5f}, {0.3f, 0.3f, 0.3f}, r);
+      slider.friction = 0;
+      slider.velocity = {0, 0, 2};
+      PhysicsWorld3D w2;
+      w2.addStaticMesh({{{-h, h, -h}, {-h, h, h}, {0, 0, -h}}, {{0, 0, -h}, {-h, h, h}, {0, 0, h}},
+                        {{0, 0, -h}, {0, 0, h}, {h, h, -h}}, {{h, h, -h}, {0, 0, h}, {h, h, h}}});
+      RigidBodies3D sliding(&w2);
+      const BodyId is = sliding.add(slider);
+      run(sliding, 1);
+      CHECK(sliding.find(is)->velocity.z > 1.95f && sliding.find(is)->position.z > 0.3f);
+   }
+   {  // an L made of two boxes rests on its long leg, its centre of mass between its feet; on the short one, it falls
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      RigidBodies3D bodies(&world);
+      BodyDef l;
+      l.parts.push_back(ConvexHull3D::box({1, 0.1f, 0.2f}, {0, 0.1f, 0}));     //the foot, along x
+      l.parts.push_back(ConvexHull3D::box({0.1f, 0.6f, 0.2f}, {-0.9f, 0.8f, 0})); //standing at its end
+      const BodyId id = bodies.add(l);
+      run(bodies, 3);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b->asleep && near(b->bounds.lo.y, 0, 0.01) && near(height(*b), 1.4, 0.01));
+      BodyDef top; //(the same L, balanced on the end of its upright: its weight's off to one side, so over it goes)
+      top.parts.push_back(ConvexHull3D::box({1, 0.1f, 0.2f}, {5, 1.3f, 0}));
+      top.parts.push_back(ConvexHull3D::box({0.1f, 0.6f, 0.2f}, {4.1f, 0.6f, 0}));
+      const BodyId it = bodies.add(top);
+      run(bodies, 4);
+      CHECK(height(*bodies.find(it)) < 1.3f);
+   }
+   {  // sliding on another body: it slows at μg
+      RigidSettings settings;
+      settings.linearDamping = 0;
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 4));
+      RigidBodies3D bodies(&world, settings);
+      BodyDef base = boxAt({0, 0.25f, 0}, {3, 0.25f, 1});
+      BodyDef block = boxAt({-2, 0.75f, 0}, {0.25f, 0.25f, 0.25f});
+      base.friction = block.friction = 0.5f;
+      block.velocity = {3, 0, 0};
+      const BodyId ib = bodies.add(base), ik = bodies.add(block);
+      run(bodies, 0.25f); //settled onto it; then timed
+      const float v0 = bodies.find(ik)->velocity.x;
+      run(bodies, 0.25f);
+      const float v1 = bodies.find(ik)->velocity.x;
+      CHECK(near((v0 - v1) / 0.25f, 0.5 * 9.81, 0.4));
+      CHECK(std::fabs(bodies.find(ib)->position.x) < 0.01f); //(the base, held by the floor's friction, stays)
+   }
+   {  // a long plank dropped across two blocks lands flat on both and stays
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(8, 2));
+      world.addStaticBox(Aabb{{-2, 0, -0.5f}, {-1.5f, 1, 0.5f}});
+      world.addStaticBox(Aabb{{1.5f, 0, -0.5f}, {2, 1, 0.5f}});
+      RigidBodies3D bodies(&world);
+      const BodyId id = bodies.add(boxAt({0.05f, 2, 0}, {2, 0.05f, 0.2f}, Quat::axisAngle({0, 0, 1}, 0.05f).matrix()));
+      run(bodies, 4);
+      const RigidBody3D* b = bodies.find(id);
+      CHECK(b->asleep && near(b->bounds.lo.y, 1, 0.01) && near(height(*b), 0.1, 0.005));
+   }
+   {  // the same steps twice give the same bits: a heap of turned boxes, tumbling on each other
+      auto heap = []{
+         PhysicsWorld3D world;
+         world.addStaticMesh(tiledFloor(8, 2));
+         RigidBodies3D bodies(&world);
+         for (int i = 0; i < 12; i++) {
+            const Mat3 r = Quat::axisAngle(V3(1, (float)i, 2).normalize().value(), 0.3f * (float)i).matrix();
+            BodyDef def = boxAt({0.3f * (float)(i % 3), 1 + 0.9f * (float)i, 0.2f * (float)(i % 2)}, {0.4f, 0.25f, 0.3f}, r);
+            def.angularVelocity = {0.1f * (float)i, 0, 0};
+            bodies.add(def);
+         }
+         run(bodies, 3);
+         std::vector<float> out;
+         for (const auto& b : bodies.bodies()) out.insert(out.end(), {b.position.x, b.position.y, b.position.z, b.orientation.w, b.orientation.x});
+         return out;
+      };
+      const auto a = heap(), b = heap();
+      CHECK(a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+      bool fine = true;
+      for (float v : a) fine &= std::isfinite(v);
+      CHECK(fine);
+   }
+   {  // two hundred boxes falling into a pile: how long a step takes, and they settle
+      PhysicsWorld3D world;
+      world.addStaticMesh(tiledFloor(10, 2));
+      RigidBodies3D bodies(&world);
+      for (int i = 0; i < 200; i++) {
+         const float x = (float)(i % 5) * 1.5f - 3, z = (float)(i / 5 % 5) * 1.5f - 3, y = 0.6f + (float)(i / 25) * 1.5f; //(apart, turned any way)
+         bodies.add(boxAt({x, y, z}, {0.5f, 0.5f, 0.5f}, Quat::axisAngle({0, 1, 0}, 0.05f * (float)i).matrix()));
+      }
+      const auto start = std::chrono::steady_clock::now();
+      int steps = 0, awakeSteps = 0;
+      for (; steps < 1200; steps++) {
+         bodies.step(DT);
+         if (bodies.awakeCount()) awakeSteps++;
+      }
+      const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      std::printf("200 boxes: %.3f ms a step (awake for %d of %d steps; %zu awake at the end)\n", ms / steps, awakeSteps, steps, bodies.awakeCount());
+      bool fine = true;
+      for (const auto& b : bodies.bodies()) fine &= finite(b) && b.position.y > 0.4f;
+      CHECK(fine);
+      CHECK(bodies.awakeCount() == 0);
+   }
+   return UnitTest::result();
+}

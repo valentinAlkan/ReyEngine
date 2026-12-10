@@ -39,7 +39,7 @@ namespace ReyEngine::Physics3D {
    /// It holds two kinds of collider. Static ones are made of triangles (level geometry, boxes); adding or removing them
    /// rebuilds its tree of triangles at the next query. Shapes (capsules, turned boxes) are moved by the game as often as
    /// it likes, cheaply: a body's hit zones, say. For now shapes are met by raycasts only: capsule contacts and overlaps
-   /// (a character walking) pass through them. Rigid bodies come later.
+   /// (a character walking) pass through them. Rigid bodies (RigidBodies3D) collide with its static triangles.
    class PhysicsWorld3D {
    public:
       /// triangles, in world space, as one collider
@@ -73,6 +73,19 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::vector<WorldContact> contacts(const Capsule& capsule, uint32_t mask = ALL_LAYERS) const;
       /// whether a capsule overlaps anything
       [[nodiscard]] bool overlaps(const Capsule& capsule, uint32_t mask = ALL_LAYERS) const;
+
+      /// the static triangles whose boxes overlap this box (indices, in the world's order), of colliders in the mask
+      void trianglesIn(const Aabb& box, std::vector<uint32_t>& out, uint32_t mask = ALL_LAYERS) const;
+      [[nodiscard]] const Triangle& triangle(uint32_t index) const {return _triangles[index];}
+      /// Which of a triangle's edges (bit 0: ab, 1: bc, 2: ca) are real edges of its collider's surface: those no other
+      /// of its triangles shares, and those at a convex corner. The others are seams across a flat surface (or the
+      /// bottom of a hollow), which something sliding over it mustn't catch on.
+      [[nodiscard]] uint8_t activeEdges(uint32_t index) const {rebuildIfNeeded(); return _activeEdges[index];}
+      /// the static collider a triangle's part of, and its tag
+      [[nodiscard]] ColliderId colliderOf(uint32_t index) const {return ownerOf(index).id;}
+      [[nodiscard]] uint64_t tagOf(uint32_t index) const {return ownerOf(index).tag;}
+      /// counts changes to the static triangles (adding, replacing, removing): triangle indices are good until it changes
+      [[nodiscard]] uint64_t staticRevision() const {return _revision;}
    private:
       struct Collider {
          ColliderId id;
@@ -101,6 +114,8 @@ namespace ReyEngine::Physics3D {
       std::vector<TriangleOwner> _owners;
       ColliderId _nextId = 1;
       mutable Bvh3D _tree;
+      mutable std::vector<uint8_t> _activeEdges;
       mutable bool _dirty = false;
+      uint64_t _revision = 0;
    };
 }

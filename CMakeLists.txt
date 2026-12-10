@@ -164,6 +164,8 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/Debris3D.cpp
     src/physics3d/Convex3D.cpp
     src/physics3d/Destructible3D.cpp
+    src/physics3d/ConvexHull3D.cpp
+    src/physics3d/RigidBodies3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -177,6 +179,9 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/Debris3D.cpp src/physics3d/Debris3D.h
     src/physics3d/Convex3D.cpp src/physics3d/Convex3D.h
     src/physics3d/Destructible3D.cpp src/physics3d/Destructible3D.h
+    src/physics3d/RigidMath3D.h
+    src/physics3d/ConvexHull3D.cpp src/physics3d/ConvexHull3D.h
+    src/physics3d/RigidBodies3D.cpp src/physics3d/RigidBodies3D.h
     src/math/ReyMath3D.h
 )
 
@@ -460,6 +465,11 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyDestructibleCollision3DTest test/unit/destructibleCollision3dTest.cpp)
     target_link_libraries(ReyDestructibleCollision3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyDestructibleCollision3DTest COMMAND ReyDestructibleCollision3DTest)
+    # rigid bodies: convex hulls' mass and contacts, and the solver (stacking, friction, bouncing, sleeping, determinism)
+    add_executable(ReyRigidBodies3DTest test/unit/rigidBodies3dTest.cpp)
+    target_link_libraries(ReyRigidBodies3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyRigidBodies3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyRigidBodies3DTest COMMAND ReyRigidBodies3DTest)
     add_executable(ReyCharacterController3DTest test/unit/characterController3dTest.cpp)
     target_link_libraries(ReyCharacterController3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyCharacterController3DTest COMMAND ReyCharacterController3DTest)
