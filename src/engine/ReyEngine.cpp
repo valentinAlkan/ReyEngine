@@ -1,5 +1,6 @@
 #include "ReyEngine.h"
 #include "rlgl.h"
+#include "raymath.h"
 #include <cstring>
 #include "ReyEngineDefaultFont.h"
 
@@ -68,13 +69,27 @@ Size<float> ReyEngine::getScreenSize() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   /// where to draw text so it lands on whole pixels (a font's glyphs drawn between pixels are smeared over two): the
+   /// point it's drawn at, moved by what it's off a pixel once it's where it's going (through the transforms pushed, and
+   /// the view's), when those only move things (no turning or scaling, where it can't be helped)
+   Vector2 onWholePixel(const ReyEngine::Pos<R_FLOAT>& pos) {
+      const Matrix m = MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview());
+      const Vector2 at{(float)pos.x, (float)pos.y};
+      if (m.m0 != 1 || m.m5 != 1 || m.m1 != 0 || m.m4 != 0) return at;
+      const Vector3 screen = Vector3Transform({at.x, at.y, 0}, m);
+      return {at.x + std::round(screen.x) - screen.x, at.y + std::round(screen.y) - screen.y};
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string &text, const Pos<R_FLOAT>& pos, const ReyEngineFont& font) {
    drawText(text, pos, font, font.color, font.size, font.spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string& text, const Pos<R_FLOAT>& pos, const ReyEngine::ReyEngineFont& font, const ReyEngine::ColorRGBA& color, R_FLOAT size, R_FLOAT spacing) {
-   DrawTextPro(font.font, text.c_str(), {(float)pos.x, (float)pos.y}, {0, 0}, 0, size, spacing, color);
+   DrawTextPro(font.font, text.c_str(), onWholePixel(pos), {0, 0}, 0, size, spacing, color);
 }
 
 
@@ -109,7 +124,7 @@ void ReyEngine::drawText(const std::string &text, const Pos<R_FLOAT>& pos, const
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string& text, const Pos<R_FLOAT>& pos, const std::shared_ptr<ReyEngineFont>& font, const ColorRGBA& color, R_FLOAT size, R_FLOAT spacing) {
-   DrawTextPro(font->font, text.c_str(), {(float)pos.x, (float)pos.y}, {0, 0}, 0, size, spacing, color);
+   DrawTextPro(font->font, text.c_str(), onWholePixel(pos), {0, 0}, 0, size, spacing, color);
 }
 
 
