@@ -287,8 +287,8 @@ Handled Canvas::_processInput(const InputEvent& event) {
       if (modal->_handleAllModalInput || handled) return handled;
    }
 
-   //then focused widgets
-   if (auto focused = getFocus()){
+   //then focused widgets (not one hidden, by its own visibility or an ancestor's: it can't be clicked, or typed into)
+   if (auto focused = getFocus(); focused && focused->getIsRendering()){
       std::unique_ptr<MouseEvent::ScopeTransformer> scopeXformer;
       if (event.isMouse()) {
          //subtract off the focus widget's transform to avoid double-apply

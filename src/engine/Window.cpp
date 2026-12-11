@@ -90,7 +90,7 @@ void Window::exec(){
    publish(WindowExecEvent(this));
    using FrameClock = std::chrono::steady_clock;
    auto ms = [](FrameClock::time_point from, FrameClock::time_point to){return std::chrono::duration<double, std::milli>(to - from).count();};
-   while (!WindowShouldClose()){
+   while (!WindowShouldClose() && !_closeRequested){
       auto frameStart = FrameClock::now();
       //see if the window size has changed (a replay being played back says what it is)
       Size<float> newSize = _replay ? _replay->beginFrame(getSize()) : getSize();

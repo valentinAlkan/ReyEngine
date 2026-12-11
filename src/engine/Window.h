@@ -29,6 +29,8 @@ namespace ReyEngine{
          Pos<int> position;
       };
       virtual void exec();
+      /// end exec after this frame, as if the window's close button had been pressed
+      void close(){_closeRequested = true;}
       ~Window();
 
       bool isEditor(){return _isEditor;}
@@ -82,6 +84,7 @@ namespace ReyEngine{
       std::unique_ptr<TypeNode> _root;
       Canvas* _canvas;
       bool _isClosing = false;
+      bool _closeRequested = false;
       DeferredCallList _deferredCallList;
       std::unique_ptr<TestServer> _testServer;
       std::unique_ptr<Replay> _replay;
