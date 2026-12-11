@@ -39,6 +39,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] size_t columnsX() const {return _nx;}
       [[nodiscard]] size_t columnsZ() const {return _nz;}
       [[nodiscard]] size_t walkableCount() const;
+      /// every walkable cell's floor (as floorOf), column by column (to show where it can walk, say)
+      [[nodiscard]] std::vector<V3> walkableFloors() const;
       /// a cell's floor: the middle of its column, at the floor's height
       [[nodiscard]] V3 floorOf(NavCell cell) const;
       /// the cell a body standing at feet is on: its column's floor nearest under the feet (within a step either way)

@@ -31,6 +31,13 @@ int main(){
    Level level;
    NavGrid3D grid(level.world);
    CHECK(grid.walkableCount() > 1000);
+   {  // every walkable floor listed, each a cell's
+      const auto floors = grid.walkableFloors();
+      CHECK(floors.size() == grid.walkableCount());
+      bool each = true;
+      for (const V3& f : floors) each = each && grid.cellAt(f) != NO_CELL && near(grid.floorOf(grid.cellAt(f)).y, f.y, 1e-3);
+      CHECK(each);
+   }
    {  // the floors: the ground, the step, the crate's and table's tops; none by the wall, or under the table
       const NavCell ground = grid.cellAt({0, 0, 4});
       CHECK(ground != NO_CELL);

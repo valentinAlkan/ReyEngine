@@ -102,6 +102,15 @@ size_t NavGrid3D::walkableCount() const {
    return n;
 }
 
+std::vector<V3> NavGrid3D::walkableFloors() const {
+   std::vector<V3> out;
+   out.reserve(walkableCount());
+   for (size_t col = 0; col < _columns.size(); col++) {
+      for (size_t f = 0; f < _columns[col].count; f++) out.push_back(floorOf((NavCell)(col * MAX_FLOORS + f)));
+   }
+   return out;
+}
+
 V3 NavGrid3D::floorOf(NavCell cell) const {
    const size_t col = cell / MAX_FLOORS;
    const float c = _settings.cell;
