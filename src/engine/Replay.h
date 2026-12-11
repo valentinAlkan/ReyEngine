@@ -76,6 +76,13 @@ namespace ReyEngine {
       void addCheck(const std::string& name, Check check);
       /// add a note, written while recording (whenever it changes) and ignored while playing back. No spaces.
       void addNote(const std::string& name, Check note);
+      /// Something the run depends on that isn't input (the player's settings, say): set before recording, it's
+      /// written at the top of the file; played, it's read back (set again by what's played). One line, no newlines.
+      void setHeader(const std::string& name, const std::string& value){_headers[name] = value;}
+      [[nodiscard]] std::optional<std::string> getHeader(const std::string& name) const {
+         auto it = _headers.find(name);
+         return it == _headers.end() ? std::nullopt : std::optional<std::string>(it->second);
+      }
       /// while recording: write out all that's been recorded, and copy the file here. Returns false (and logs why) if
       /// it can't.
       bool saveCopy(const std::filesystem::path& path);
@@ -161,5 +168,6 @@ namespace ReyEngine {
       bool _vsyncOff = false; //turned off for playing back fast
       std::chrono::steady_clock::time_point _renderedAt; //when the scene was last drawn
       uint64_t _renderedFrame = 0; //the frame it was last drawn on
+      std::map<std::string, std::string> _headers;
    };
 }

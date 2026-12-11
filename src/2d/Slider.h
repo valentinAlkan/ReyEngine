@@ -40,9 +40,12 @@ namespace ReyEngine{
          _compute_appearance();
       }
       double getVisibleAmount() const { return _visibleAmount; }
+      /// how far a click on either arrow moves it (in its value's units)
+      void setNudgeAmount(double amount){_nudgeAmount = amount;}
       inline float getSliderValue() const {return sliderValue;}
       inline void setSliderValue(float value, bool publish=true){
          sliderValue = Math::clamp(minSliderValue, maxSlidervalue, value);
+         _compute_appearance(); //(the grabber's where the value is, to be caught there)
          if (publish) _publish_slider_val<EventSliderValueChanged>();
          _compute_appearance();
       }
@@ -259,7 +262,7 @@ namespace ReyEngine{
       Rect<float> _btnNudge0 = {0, 0, 0, 0}; // left/up nudge button
       Rect<float> _btnNudge1 = {0, 0, 0, 0}; // right/down nudge button
       Rect<float> _track = {0, 0, 0, 0}; // area where grabber can move (between nudge buttons)
-      static constexpr float _nudgeAmount = 5.0f; // how much to nudge per click (in slider value units)
+      double _nudgeAmount = 5.0; // how much to nudge per click (in slider value units)
       Vec2<float> _range = {0,0};
       friend class ScrollArea;
    };

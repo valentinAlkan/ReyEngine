@@ -68,6 +68,7 @@ bool Replay::record(const filesystem::path& path) {
       return false;
    }
    _file << "reyreplay " << VERSION << "\n";
+   for (const auto& [name, value] : _headers) _file << "@" << name << " " << value << "\n";
    _path = path;
    _frame = 0;
    _checked.clear();
@@ -86,6 +87,7 @@ bool Replay::play(const filesystem::path& path) {
       return false;
    }
    vector<Frame> frames;
+   std::map<string, string> headers;
    try {
       string line;
       // one written in text mode on Windows ends its lines with CRs
@@ -98,6 +100,11 @@ bool Replay::play(const filesystem::path& path) {
       if (line != "reyreplay " + to_string(VERSION)) throw runtime_error("not a replay (version " + to_string(VERSION) + ")");
       while (next()) {
          if (line.empty()) continue;
+         if (line[0] == '@') {
+            const auto space = line.find(' ');
+            headers[line.substr(1, space == string::npos ? string::npos : space - 1)] = space == string::npos ? string() : line.substr(space + 1);
+            continue;
+         }
          istringstream words(line);
          string word;
          words >> word;
@@ -146,6 +153,7 @@ bool Replay::play(const filesystem::path& path) {
       return false;
    }
    _frames = std::move(frames);
+   _headers = std::move(headers);
    _path = path;
    _frame = 0;
    _checked.clear();
