@@ -45,6 +45,13 @@ namespace ReyEngine::Physics3D {
       float twistLow = -3.2f;       //BALL: the twist's range; HINGE: the turn about the axis's (radians)
       float twistHigh = 3.2f;
    };
+   /// A motor in a joint: it turns b against a, towards a pose, pushing no harder than maxTorque (so what it moves can
+   /// still be knocked about, held back, or fall: a body braced, not set in stone).
+   struct JointDrive {
+      Quat target;                  //b's joint axes in a's, aimed for (as they are when the joint's made: none)
+      float rate = 8;               //radians a second it turns, for each radian it's off (how briskly it gets there)
+      float maxTorque = 0;          //newton metres, at most (0: no motor, limp)
+   };
    /// a joint, as it is
    struct Joint3D {
       JointId id = NO_JOINT;
@@ -53,8 +60,9 @@ namespace ReyEngine::Physics3D {
       V3 anchorA, anchorB;          //in each body's own space (about its centre of mass, unturned)
       Mat3 frameA, frameB;          //in each body's own space
       float swing = 0, twistLow = 0, twistHigh = 0;
+      JointDrive drive;
       V3 pointImpulse;              //(kept from step to step: each starts from the last's)
-      std::array<float, 5> impulses{}; //its turning rows': the hinge's two, swing, twist above, twist below
+      std::array<float, 8> impulses{}; //its turning rows': the hinge's two, swing, twist above, twist below; its motor's three
    };
    /// how a joint's bent: its swing and twist (radians), and how far its point's come apart (metres)
    struct JointAngles {float swing = 0, twist = 0, apart = 0;};
@@ -166,6 +174,10 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] const Joint3D* findJoint(JointId id) const;
       [[nodiscard]] const std::vector<Joint3D>& joints() const {return _joints;}
       [[nodiscard]] JointAngles angles(JointId id) const;
+      /// a joint's motor set (maxTorque 0: none); its bodies wake
+      bool setDrive(JointId id, const JointDrive& drive);
+      /// b's joint axes in a's, now (what a drive's target is measured as)
+      [[nodiscard]] Quat relative(JointId id) const;
 
       /// on by dt seconds
       void step(float dt);
@@ -221,6 +233,7 @@ namespace ReyEngine::Physics3D {
          float pushSpeed = 0;     //the same, pushing back past limits or out of line
          int bound = 0;           //0: equal; 1: at most (impulse ≤ 0); -1: at least (impulse ≥ 0)
          int slot = 0;            //which of the joint's impulses it keeps
+         float most = 0;          //a motor's: its impulse no more than this, either way (0: not a motor)
          float pushImpulse = 0;
       };
       struct JointStep {

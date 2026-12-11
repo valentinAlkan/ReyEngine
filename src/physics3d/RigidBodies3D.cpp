@@ -249,6 +249,29 @@ JointAngles RigidBodies3D::angles(JointId id) const {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::setDrive(JointId id, const JointDrive& drive) {
+   for (Joint3D& j : _joints) {
+      if (j.id != id) continue;
+      j.drive = drive;
+      if (drive.maxTorque <= 0) j.impulses[5] = j.impulses[6] = j.impulses[7] = 0;
+      wakeAt((size_t)indexOf(j.a));
+      wakeAt((size_t)indexOf(j.b));
+      return true;
+   }
+   return false;
+}
+
+Quat RigidBodies3D::relative(JointId id) const {
+   const Joint3D* j = findJoint(id);
+   if (!j) return {};
+   V3 pA, pB;
+   Mat3 fA, fB;
+   float swing, twist;
+   measure(*j, pA, pB, fA, fB, swing, twist);
+   return Quat::fromMatrix(fA.transposed() * fB);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void RigidBodies3D::prepareJoints(float dt) {
    _jointSteps.clear();
    _jointRows.clear();
@@ -276,11 +299,11 @@ void RigidBodies3D::prepareJoints(float dt) {
       step.pointMass = Mat3::columns(k({1, 0, 0}), k({0, 1, 0}), k({0, 0, 1})).inverse().value_or(Mat3::zero());
       step.pointPush = (pA - pB) * correct;
       step.first = (uint32_t)_jointRows.size();
-      std::array<bool, 5> used{};
-      auto row = [&](const V3& axis, float speed, float pushSpeed, int bound, int slot){
+      std::array<bool, 8> used{};
+      auto row = [&](const V3& axis, float speed, float pushSpeed, int bound, int slot, float most = 0){
          const float k = axis.dot(A.invInertiaWorld * axis) + axis.dot(B.invInertiaWorld * axis);
          if (!(k > 0)) return;
-         _jointRows.push_back({axis, 1 / k, speed, pushSpeed, bound, slot});
+         _jointRows.push_back({axis, 1 / k, speed, pushSpeed, bound, slot, most});
          used[(size_t)slot] = true;
       };
       const V3 xA = column(fA, 0), xB = column(fB, 0);
@@ -299,6 +322,20 @@ void RigidBodies3D::prepareJoints(float dt) {
       const V3 t = j.kind == JointKind::HINGE ? xA : (xA + xB).normalize().value_or(xA);
       if (j.twistHigh < UNLIMITED) row(t, std::max(0.f, j.twistHigh - twist) / dt, (j.twistHigh - twist) * correct, 1, 3);
       if (j.twistLow > -UNLIMITED) row(t, std::min(0.f, j.twistLow - twist) / dt, (j.twistLow - twist) * correct, -1, 4);
+      // its motor: turned towards its target, as fast as it's off, no harder than it can push (about A's three axes)
+      if (j.drive.maxTorque > 0) {
+         Quat off = j.drive.target * Quat::fromMatrix(fA.transposed() * fB).conjugate(); //(in A's axes)
+         if (off.w < 0) off = {-off.w, -off.x, -off.y, -off.z};
+         const V3 v(off.x, off.y, off.z);
+         const float s = v.magnitude();
+         const V3 turnA = s > 1e-6f ? v * (2 * DMath::atan2(s, off.w) / s) : v * 2;
+         const V3 turn = fA * turnA;
+         const float most = j.drive.maxTorque * dt;
+         for (int k = 0; k < 3; k++) {
+            const V3 axis = column(fA, k);
+            row(axis, turn.dot(axis) * j.drive.rate, 0, 0, 5 + k, most);
+         }
+      }
       step.count = (uint32_t)_jointRows.size() - step.first;
       // warm start: last step's pushes, again (none for a row not there this step)
       for (size_t s = 0; s < used.size(); s++) if (!used[s]) j.impulses[s] = 0;
@@ -330,6 +367,7 @@ void RigidBodies3D::solveJoints() {
          total = old - row.mass * (speed - row.speed);
          if (row.bound > 0) total = std::min(total, 0.f);
          if (row.bound < 0) total = std::max(total, 0.f);
+         if (row.most > 0) total = std::clamp(total, -row.most, row.most);
          const V3 turn = row.axis * (total - old);
          A.angularVelocity -= A.invInertiaWorld * turn;
          B.angularVelocity += B.invInertiaWorld * turn;
@@ -353,6 +391,7 @@ void RigidBodies3D::pushJoints() {
       const RigidBody3D& B = _bodies[b];
       for (uint32_t r = s.first; r < s.first + s.count; r++) {
          JointRow& row = _jointRows[r];
+         if (row.most > 0) continue; //(a motor pushes, but doesn't put things back where they were)
          const float speed = (_pushSpin[b] - _pushSpin[a]).dot(row.axis);
          const float old = row.pushImpulse;
          row.pushImpulse = old - row.mass * (speed - row.pushSpeed);

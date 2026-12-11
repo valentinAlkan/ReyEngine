@@ -626,6 +626,38 @@ int main(){
       CHECK(apart < 0.002f);
       CHECK(bodies.find(bob)->position.x < 0.12f && bodies.find(bob)->position.x > -0.12f); //(its swing's not grown)
    }
+   {  // a motor: a metre bar on a pivot, level at first. Limp, it falls to hang; with a motor that can bear its weight
+      // (m g d), it's held level; too weak a one, it sags; aimed up, it's raised; knocked, it's swung off and comes back
+      auto bar = [&](float maxTorque, const Quat& target, bool knock = false){
+         RigidBodies3D bodies;
+         const BodyId pivot = pivotAt(bodies, {0, 2, 0});
+         const BodyId rod = bodies.add(boxAt({0.5f, 2, 0}, {0.5f, 0.05f, 0.05f}));
+         const JointId j = bodies.addJoint(ball(pivot, rod, {0, 2, 0}));
+         CHECK(bodies.setDrive(j, {target, 8, maxTorque}));
+         float lowest = 2;
+         for (int i = 0; i < 120 * 3; i++) {
+            if (knock && i == 120) bodies.applyImpulse(rod, {0, -20, 0}, {1, 2, 0});
+            bodies.step(DT);
+            lowest = std::min(lowest, bodies.find(rod)->position.y);
+         }
+         return std::pair(bodies.find(rod)->position, lowest);
+      };
+      RigidBodies3D measure;
+      const RigidBody3D& r = *measure.find(measure.add(boxAt({0, 0, 0}, {0.5f, 0.05f, 0.05f})));
+      const float weight = r.mass * 9.81f * 0.5f; //(newton metres, level)
+      const auto [limp, limpLowest] = bar(0, {});
+      const auto held = bar(weight * 2, {}).first;
+      const auto weak = bar(weight * 0.4f, {}).first;
+      const auto raised = bar(weight * 2, Quat::axisAngle({0, 0, 1}, PI / 2)).first;
+      const auto [knocked, low] = bar(weight * 2, {}, true);
+      std::printf("motor: bar's weight %.1f N m; limp down to %.2f, held at %.3f, weak at %.2f, raised to %.3f, knocked down to %.2f and back to %.3f\n",
+                  weight, limpLowest, held.y, weak.y, raised.y, low, knocked.y);
+      CHECK(limpLowest < 1.51f);                         //swung down through hanging (and on: no motor to stop it)
+      CHECK(near(held.y, 2, 0.02f) && near(held.x, 0.5f, 0.02f)); //level
+      CHECK(near(weak.y, 2 - 0.5f * std::sqrt(1 - 0.4f * 0.4f), 0.04f)); //sagged to where its most just bears the weight
+      CHECK(near(raised.y, 2.5f, 0.02f) && near(raised.x, 0, 0.03f)); //pointing up
+      CHECK(low < 1.85f && near(knocked.y, 2, 0.02f));   //knocked down, and back
+   }
    {  // two joined, thrown spinning (no gravity): held together; momentum kept, and their spin not grown
       RigidSettings still;
       still.gravity = {};
