@@ -36,14 +36,21 @@ Handled Button::_unhandled_input(const InputEvent& event) {
             }
             if (isRelease) {
                //mouse release
-               if (!_isToggle || _down) {
+               // (its state set before it's said: what hears of it asks what it is now)
+               if (!_isToggle) {
                   _down = false;
                   _drawState = DrawState::UP;
                   _on_up_publish(!isInside);
-               } else if (!_down) {
+               } else if (!isInside) {
+                  _drawState = _down ? DrawState::DOWN : DrawState::UP; //(let go off it: as it was)
+               } else if (_down) {
+                  _down = false;
+                  _drawState = DrawState::UP;
+                  _on_up_publish(false);
+               } else {
                   _down = true;
-                  _on_down_publish();
                   _drawState = DrawState::DOWN;
+                  _on_down_publish();
                }
                if (!isInside) {
                   setFocused(false);
@@ -104,6 +111,9 @@ void Button::_render2D() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool Button::getDown() const {
+   // a toggle: whether it's on (not whether it's being pressed, which doesn't change that till it's let go); a button
+   // that isn't: whether it's held down
+   if (_isToggle) return _down;
    return _drawState == DrawState::DOWN || _drawState == DrawState::DOWN_PRESS;
 }
 
