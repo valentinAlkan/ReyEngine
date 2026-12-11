@@ -18,6 +18,7 @@ namespace ReyEngine {
 
    struct TriangleOptions {
       bool cullBackFaces = true; //false: each triangle is seen from both sides
+      bool depthTest = true;     //false: drawn over whatever's been drawn already, near or far (a handle, say: drawn see-through, as Blend3D::ALPHA, it comes after everything opaque, so over all of it)
    };
 
    /// How a node's drawing goes over what's behind it. Anything but OPAQUE is see-through: Canvas3D draws those after

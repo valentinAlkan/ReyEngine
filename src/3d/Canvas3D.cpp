@@ -449,6 +449,10 @@ TriangleBatch3D::TriangleBatch3D(const Transform3D& transform, const TriangleOpt
    rlPushMatrix();
    rlMultMatrixf(MatrixToFloat(transform.matrix));
    if (!_options.cullBackFaces) rlDisableBackfaceCulling();
+   if (!_options.depthTest) {
+      rlDrawRenderBatchActive(); //(what's batched before it, drawn with depth)
+      rlDisableDepthTest();
+   }
    rlBegin(RL_TRIANGLES);
 }
 
@@ -457,6 +461,7 @@ TriangleBatch3D::~TriangleBatch3D() {
    rlEnd();
    rlDrawRenderBatchActive(); //now, while the options and the transform still hold
    if (!_options.cullBackFaces) rlEnableBackfaceCulling();
+   if (!_options.depthTest) rlEnableDepthTest();
    rlPopMatrix();
 }
 
