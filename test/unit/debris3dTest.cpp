@@ -102,6 +102,11 @@ int main(){
       const V3 at = d.getCenter();
       for (int i = 0; i < 60; i++) d.step(w, FRAME);
       CHECK(d.getCenter() == at);
+      // pushed: it wakes and goes, the way it's pushed
+      d.push({2, 1, 0});
+      CHECK(!d.isAsleep());
+      d.step(w, FRAME);
+      CHECK(d.getCenter().x > at.x);
    }
    return UnitTest::result();
 }

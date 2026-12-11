@@ -38,6 +38,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] float getLastHit() const {return _lastHit;}
       /// to look again at what's under it, when that may have gone (it sleeps again at once if it's still held)
       void wake() {_asleep = false;}
+      /// pushed: its speed changed by this much, at once (a blast throwing it); it wakes
+      void push(const V3& change) {_velocity = _velocity + change; _asleep = false;}
       /// its long axis now (unit; zero for a ball)
       [[nodiscard]] V3 getLongAxis() const {return point(_longAxis) - _center;}
       [[nodiscard]] const DebrisSettings& getSettings() const {return _settings;}
