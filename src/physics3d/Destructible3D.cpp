@@ -58,8 +58,12 @@ namespace {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells)
+: DestructibleSolid3D(std::move(solid), Limits{maxCells})
+{}
+
+DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, const Limits& limits)
 : _madeFaces(solid.planes())
-, _maxCells(maxCells)
+, _limits(limits)
 {
    if (!solid.empty()) _cells.push_back(std::move(solid));
    update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
@@ -67,9 +71,13 @@ DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells
 
 /////////////////////////////////////////////////////////////////////////////////////////
 DestructibleSolid3D::DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, size_t maxCells)
+: DestructibleSolid3D(std::move(cells), std::move(madeFaces), Limits{maxCells})
+{}
+
+DestructibleSolid3D::DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, const Limits& limits)
 : _cells(std::move(cells))
 , _madeFaces(std::move(madeFaces))
-, _maxCells(maxCells)
+, _limits(limits)
 {
    std::erase_if(_cells, [](const ConvexPolyhedron& c){return c.empty();});
    update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
@@ -105,7 +113,7 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const ConvexPolyhedron& pi
    std::vector<uint32_t> standingWas;
    for (size_t i = 0; i < _cells.size(); i++) {
       ConvexPolyhedron& c = _cells[i];
-      if (was[i] == NEW && (c.volume() < DEFAULT_MIN_VOLUME || c.thickness() < DEFAULT_MIN_THICKNESS)) {
+      if (was[i] == NEW && (c.volume() < _limits.minVolume || c.thickness() < _limits.minThickness)) {
          result.crumbled.push_back(std::move(c));
          continue;
       }
@@ -114,7 +122,7 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const ConvexPolyhedron& pi
    }
    _cells = std::move(standing);
    // broken into more than it can be: all of it
-   if (_cells.size() > _maxCells) {
+   if (_cells.size() > _limits.maxCells) {
       result.collapsed = true;
       for (auto& c : _cells) result.crumbled.push_back(std::move(c));
       _cells.clear();
@@ -302,7 +310,7 @@ DestructibleSolid3D DestructibleSolid3D::transformed(const Mat3& rotation, const
       const V3 n = rotation * p.normal;
       made.push_back({n, p.offset + n.dot(translation)});
    }
-   return DestructibleSolid3D(std::move(cells), std::move(made), _maxCells);
+   return DestructibleSolid3D(std::move(cells), std::move(made), _limits);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

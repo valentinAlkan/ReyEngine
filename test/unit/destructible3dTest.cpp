@@ -266,5 +266,16 @@ int main(){
       CHECK(near(wall.volume(), 3 * 6 * 0.6 - taken, 1e-2));
       std::printf("a wall with %d carves: %zu cells, %zu pieces, %zu triangles\n", carves, wall.getCells().size(), wall.components().size(), wall.getSurface().size());
    }
+   {  // limits: a small solid (a forearm) keeps thin slivers a wall would crumble, when it's told it may
+      const auto arm = ConvexPolyhedron::box({}, {0.05f, 0.15f, 0.05f});
+      const auto bite = ConvexPolyhedron::box({0, 0, 0.008f}, {0.1f, 0.03f, 0.05f}); //(leaving an 8 mm sliver)
+      DestructibleSolid3D wall(arm), body(arm, DestructibleSolid3D::Limits{64, 1e-6f, 0.004f});
+      const auto asWall = wall.carve(bite), asBody = body.carve(bite);
+      CHECK(asWall && asBody);
+      CHECK(!asWall->crumbled.empty());
+      CHECK(asBody->crumbled.empty());
+      CHECK(near(body.volume(), arm.volume() - volumeOf(asBody->removed), 1e-6));
+      CHECK(body.transformed(Mat3{}, {1, 0, 0}).getLimits().minVolume == 1e-6f);
+   }
    return UnitTest::result();
 }

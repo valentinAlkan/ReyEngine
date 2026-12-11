@@ -42,9 +42,19 @@ namespace ReyEngine::Physics3D {
       /// how much two faces must lie against each other for cells to hold together (square metres)
       static constexpr float MIN_CONTACT_AREA = 1e-4f;
 
+      /// Too small to stand: a cell made by a carve smaller than this (cubic metres), or thinner (metres), crumbles. A
+      /// wall's are the defaults; something smaller (a body) wants smaller.
+      struct Limits {
+         size_t maxCells = DEFAULT_MAX_CELLS;
+         float minVolume = DEFAULT_MIN_VOLUME;
+         float minThickness = DEFAULT_MIN_THICKNESS;
+      };
       explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells = DEFAULT_MAX_CELLS);
+      DestructibleSolid3D(ConvexPolyhedron solid, const Limits& limits);
       /// From cells (as taken from another), and the planes of its faces as it was made (what isn't on one is broken).
       DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, size_t maxCells = DEFAULT_MAX_CELLS);
+      DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, const Limits& limits);
+      [[nodiscard]] const Limits& getLimits() const {return _limits;}
 
       /// Carve a convex piece out: what it did, or none if it took nothing (it missed, or only met holes).
       std::optional<CarveResult> carve(const ConvexPolyhedron& piece);
@@ -82,7 +92,7 @@ namespace ReyEngine::Physics3D {
       void work(size_t cell, std::vector<uint32_t>& neighbours, std::vector<SurfaceTriangle>& surface) const;
       std::vector<ConvexPolyhedron> _cells;
       std::vector<Plane> _madeFaces;
-      size_t _maxCells;
+      Limits _limits;
       std::vector<std::vector<uint32_t>> _neighbours;
       std::vector<std::vector<SurfaceTriangle>> _cellSurface;
       std::vector<SurfaceTriangle> _surface;
