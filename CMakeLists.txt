@@ -280,6 +280,7 @@ add_library(ReyEngine2D STATIC
         src/2d/LineEdit.cpp
         src/2d/RichTextEditor.cpp
         src/2d/TabContainer.cpp
+        src/2d/Splitter.cpp
         src/2d/ScrollArea.cpp
         src/2d/TextureRect.cpp
         src/2d/Sprite.cpp
@@ -473,6 +474,10 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
     add_test(NAME ReyFixedStepTest COMMAND ReyFixedStepTest)
+    # the splitter's sharing out of its length
+    add_executable(ReySplitterTest test/unit/splitterTest.cpp)
+    target_link_libraries(ReySplitterTest PRIVATE ReyEngine2D)
+    add_test(NAME ReySplitterTest COMMAND ReySplitterTest)
     # 3D physics, without raylib: geometry, the tree, the world's queries, and the character controller
     add_executable(ReyPhysics3DTest test/unit/physics3dTest.cpp)
     target_link_libraries(ReyPhysics3DTest PRIVATE ReyEngineComponentPhysics3D)

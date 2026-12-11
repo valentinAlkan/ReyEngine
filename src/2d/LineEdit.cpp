@@ -116,7 +116,8 @@ Handled LineEdit::_unhandled_input(const InputEvent& event) {
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void LineEdit::_init() {
-   setMaxSize(std::numeric_limits<float>::max(), measureText(_defaultText, theme->font).y + theme->metrics.padY * 2);
+   //as tall as a line of text (with no placeholder, an empty one measures nothing: the font's size, then)
+   setMaxSize(std::numeric_limits<float>::max(), std::max(measureText(_defaultText, theme->font).y, theme->font->size) + theme->metrics.padY * 2);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////
