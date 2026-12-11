@@ -277,5 +277,18 @@ int main(){
       CHECK(near(body.volume(), arm.volume() - volumeOf(asBody->removed), 1e-6));
       CHECK(body.transformed(Mat3{}, {1, 0, 0}).getLimits().minVolume == 1e-6f);
    }
+   {  // several carved at once: as if one after another (what's left, and what's taken)
+      const auto block = ConvexPolyhedron::box({}, {0.5f, 0.5f, 0.5f});
+      const std::vector<ConvexPolyhedron> holes{jaggedLump({0.4f, 0, 0}, 0.2f, 1), jaggedLump({0.25f, 0.1f, 0}, 0.2f, 2), ConvexPolyhedron::box({0, -0.4f, 0}, {0.6f, 0.05f, 0.05f})};
+      DestructibleSolid3D once(block), apart(block);
+      const auto together = once.carve(holes);
+      double takenApart = 0;
+      for (const auto& h : holes) if (auto r = apart.carve(h)) takenApart += volumeOf(r->removed) + volumeOf(r->crumbled);
+      CHECK(together.has_value());
+      CHECK(near(once.volume(), apart.volume(), 1e-4));
+      CHECK(near(volumeOf(together->removed) + volumeOf(together->crumbled), takenApart, 1e-4));
+      CHECK(closed(once.getTriangles(), 1e-2));
+      CHECK(!once.carve(std::vector<ConvexPolyhedron>{ConvexPolyhedron::box({5, 5, 5}, {0.1f, 0.1f, 0.1f})}).has_value());
+   }
    return UnitTest::result();
 }

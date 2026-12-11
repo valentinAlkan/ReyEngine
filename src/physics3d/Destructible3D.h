@@ -58,6 +58,9 @@ namespace ReyEngine::Physics3D {
 
       /// Carve a convex piece out: what it did, or none if it took nothing (it missed, or only met holes).
       std::optional<CarveResult> carve(const ConvexPolyhedron& piece);
+      /// Carve several out at once (their union: a hole of more than one convex piece), the cheaper for it: what's left
+      /// is worked out once, not after each.
+      std::optional<CarveResult> carve(const std::vector<ConvexPolyhedron>& pieces);
       /// Take cells away (to make something else of): they're gone from it, and given back, in the order asked for.
       std::vector<ConvexPolyhedron> take(const std::vector<size_t>& cells);
 

@@ -85,28 +85,37 @@ DestructibleSolid3D::DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, st
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<CarveResult> DestructibleSolid3D::carve(const ConvexPolyhedron& piece) {
-   if (piece.empty()) return {};
+   return carve(std::vector<ConvexPolyhedron>{piece});
+}
+
+std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPolyhedron>& pieces) {
    CarveResult result;
-   std::vector<ConvexPolyhedron> cells, cut;
-   std::vector<uint32_t> was;
+   std::vector<uint32_t> was(_cells.size());
+   for (size_t i = 0; i < _cells.size(); i++) was[i] = (uint32_t)i;
    Aabb changed;
-   for (size_t i = 0; i < _cells.size(); i++) {
-      ConvexPolyhedron in = _cells[i].intersection(piece);
-      if (in.empty()) {
-         cells.push_back(_cells[i]);
-         was.push_back((uint32_t)i);
-         continue;
+   for (const ConvexPolyhedron& piece : pieces) {
+      if (piece.empty()) continue;
+      std::vector<ConvexPolyhedron> cells, cut;
+      std::vector<uint32_t> kept;
+      for (size_t i = 0; i < _cells.size(); i++) {
+         ConvexPolyhedron in = _cells[i].intersection(piece);
+         if (in.empty()) {
+            cells.push_back(std::move(_cells[i]));
+            kept.push_back(was[i]);
+            continue;
+         }
+         changed.add(_cells[i].bounds());
+         for (auto& left : _cells[i].minus(piece)) cut.push_back(std::move(left));
+         result.removed.push_back(std::move(in));
       }
-      changed.add(_cells[i].bounds());
-      for (auto& left : _cells[i].minus(piece)) cut.push_back(std::move(left));
-      result.removed.push_back(std::move(in));
+      for (auto& c : cut) {
+         cells.push_back(std::move(c));
+         kept.push_back(NEW);
+      }
+      _cells = std::move(cells);
+      was = std::move(kept);
    }
    if (result.removed.empty()) return {};
-   for (auto& c : cut) {
-      cells.push_back(std::move(c));
-      was.push_back(NEW);
-   }
-   _cells = std::move(cells);
    merge(was, changed);
    // what's too small or thin to stand crumbles
    std::vector<ConvexPolyhedron> standing;
