@@ -274,7 +274,7 @@ void Tree::render2D(RenderContext& context) const{
          Rect<float> row = {pos, {viewportWidth(), rh}};
          ItemState state;
          state.hovered = _hoveredItem && _hoveredItem.value() == item && row.contains(mouse) && mouse.y >= header && mouse.y < getHeight();
-         state.selected = _selectedItem && _selectedItem.value() == item;
+         state.selected = (_selectedItem && _selectedItem.value() == item) || std::ranges::find(_alsoSelected, item) != _alsoSelected.end();
          state.enabled = item->_enabled;
          state.expandable = item->expandable && !item->_children.empty();
          state.expanded = item->expanded;

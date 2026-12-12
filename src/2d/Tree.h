@@ -185,6 +185,10 @@ namespace ReyEngine{
       /// in the indent just before its text (see ItemState::arrow): a single click on it expands or collapses it, as
       /// does a double click on the row.
       void setIndentWidth(float width){_indentWidth = width;}
+      /// rows drawn as selected besides the selected one: a selection of several, which the tree's owner keeps (Shift
+      /// held as a row's clicked, say)
+      void setAlsoSelected(std::vector<const TreeItem*> items){_alsoSelected = std::move(items);}
+      [[nodiscard]] const std::vector<const TreeItem*>& getAlsoSelected() const {return _alsoSelected;}
       [[nodiscard]] float getIndentWidth() const {return _indentWidth > 0 ? _indentWidth : theme->tree.indent;}
       /// how a row is to be drawn (see renderItem)
       struct ItemState {
@@ -336,6 +340,7 @@ namespace ReyEngine{
       float _rowHeight = 0;   //see setRowHeight
       bool _sizeToContents = true;
       float _indentWidth = 0; //see setIndentWidth
+      std::vector<const TreeItem*> _alsoSelected; //see setAlsoSelected
       std::optional<TreeItem*> _hoveredItem;
       std::optional<TreeItem*> _lastClicked;
       std::optional<TreeItem*> _selectedItem;
