@@ -62,9 +62,17 @@ int main() {
          const float ours[5] = {DMath::sin(x), DMath::cos(x), DMath::atan(x), DMath::atan2(y, x), DMath::hypot(x, y)};
          const double dx = x, dy = y;
          const float rounded[5] = {(float)std::sin(dx), (float)std::cos(dx), (float)std::atan(dx), (float)std::atan2(dy, dx), (float)std::hypot(dx, dy)};
+#if defined(__MINGW32__)
+         //MinGW's sin and cos (double and long double alike) are wrong from about 1e8 up: at -3e25 it says sin is 0.525,
+         //where it's -0.803 (as ours, and glibc's, have it). Below that they agree with ours throughout; past it, only
+         //the hash is checked here.
+         const bool crtTrusted = std::fabs(dx) < 1e8;
+#else
+         const bool crtTrusted = true;
+#endif
          for (int f = 0; f < 5; f++) {
             hashes[f].add(ours[f]);
-            if (!same(ours[f], rounded[f])) wrong[f]++;
+            if ((f > 1 || crtTrusted) && !same(ours[f], rounded[f])) wrong[f]++;
          }
       }
       for (int f = 0; f < 5; f++) {
