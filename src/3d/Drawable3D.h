@@ -86,6 +86,11 @@ namespace ReyEngine {
       void drawMesh(const ReyMesh& mesh, const ReyMaterial& material) const {
          DrawMesh(mesh.getMesh(), resolve(material.getMaterial(), material.getShader() != nullptr), getTransform().matrix);
       }
+      /// draw a mesh in the current local space unlit, as its material has it (as triangles drawn straight are: its
+      /// colours as they are, whatever the lights)
+      void drawMeshUnlit(const ReyMesh& mesh, const ReyMaterial& material) const {
+         DrawMesh(mesh.getMesh(), material.getMaterial(), getTransform().matrix);
+      }
       /// Draw a skinned mesh in the current local space, its vertices moved by bones: each its model transform times its
       /// inverse bind (Animation3D's skinningFromModel), as raylib matrices. A material without a shader of its own gets
       /// the default skinned shader; one with its own must skin (take boneMatrices, vertexBoneIds and vertexBoneWeights).
