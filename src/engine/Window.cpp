@@ -60,6 +60,17 @@ void Window::initialize(std::optional<std::unique_ptr<TypeNode>> optRoot){
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void Window::setVsync(bool on) {
+   if (on) {
+      SetWindowState(FLAG_VSYNC_HINT);
+      SetTargetFPS(_targetFPS);
+   } else {
+      ClearWindowState(FLAG_VSYNC_HINT);
+      SetTargetFPS(0);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void Window::exec(){
    auto canvas = _root->ref<Canvas>();
    Size<float> size;
