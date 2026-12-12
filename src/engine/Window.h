@@ -49,7 +49,7 @@ namespace ReyEngine{
       int getFPS() const {return GetFPS();}
       /// wait for the display's refresh to show each frame (the default), or not: then the frame rate cap is lifted too,
       /// and frames come as fast as they're made (for profiling: a frame's time is then what it costs, GPU included). A
-      /// graphics driver's own setting for the program can hold vsync on anyway (AMD's for a game it has a profile of)
+      /// graphics driver can hold vsync on anyway, by the program's name (AMD's OpenGL driver for any sof.exe)
       void setVsync(bool on);
       [[nodiscard]] bool getVsync() const {return IsWindowState(FLAG_VSYNC_HINT);}
       void setInternalLogLevel(int logLevel){SetTraceLogLevel(logLevel);}
