@@ -16,10 +16,15 @@ namespace ReyEngine{
             {}
             void setText(const std::string&);
             void setIcon(std::shared_ptr<ReyTexture>&);
+            /// the key that does what it does, shown at its right ("Ctrl+Z"): only shown; what the key does is the
+            /// owner's to see to
+            void setShortcut(const std::string&);
+            [[nodiscard]] const std::string& getShortcut() const {return _shortcut;}
             [[nodiscard]] const std::string& getText() const {return _text;}
             [[nodiscard]] const std::shared_ptr<ReyTexture>&  getIcon() const {return _icon;}
          protected:
             std::string _text;
+            std::string _shortcut;
             std::shared_ptr<ReyTexture> _icon;
             MenuInterface* _interface;
             Rect<float> _area; //a physical area to represent where this option is - can be used for input detection
@@ -83,7 +88,9 @@ namespace ReyEngine{
       void open();
       void close();
       void addEntry(std::shared_ptr<ReyTexture> icon, const std::string& text);
-      void addEntry(const std::string& text) {addEntry(nullptr, text);}
+      void addEntry(const std::string& text) {addEntry(std::shared_ptr<ReyTexture>(), text);}
+      /// an entry, its shortcut shown at its right (see MenuEntry::setShortcut)
+      void addEntry(const std::string& text, const std::string& shortcut);
       /// how much taller a row is than its text, split evenly above and below it
       void setRowSpacing(float spacing) {_rowSpacing = spacing; _on_change();}
       [[nodiscard]] float getRowSpacing() const {return _rowSpacing;}

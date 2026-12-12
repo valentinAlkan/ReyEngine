@@ -10,6 +10,11 @@ void Internal::MenuInterface::MenuEntry::setText(const std::string& text) {
    _interface->_on_change();
 }
 
+void Internal::MenuInterface::MenuEntry::setShortcut(const std::string& shortcut) {
+   _shortcut = shortcut;
+   _interface->_on_change();
+}
+
 /////////////////////////////////////////////////////////////////////////////////////////
 void Internal::MenuInterface::MenuEntry::setIcon(std::shared_ptr<ReyTexture>& icon) {
    _icon = icon;
@@ -55,6 +60,11 @@ void DropDownMenu::render2D(RenderContext&) const {
    for (const auto& entry : _entries){
       auto textPos = entry->_area.copy().pushX(metrics.padX).pushY(_rowSpacing / 2).pos();
       drawText(entry->_text, textPos, theme->font, palette.text, theme->font->size, theme->font->spacing);
+      if (entry->_shortcut.empty()) continue;
+      //its shortcut, muted, against the right edge (as native menus have them)
+      const float width = measureText(entry->_shortcut, theme->font).x;
+      const Pos<float> at = {getWidth() - metrics.padX - width, textPos.y};
+      drawText(entry->_shortcut, at, theme->font, palette.textMuted, theme->font->size, theme->font->spacing);
    }
 }
 
@@ -65,18 +75,24 @@ void DropDownMenu::_on_change() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 Size<float> DropDownMenu::_calculateSize() {
+   //as wide as its widest entry, with its shortcut (a gap between them), and no narrower than it's been made
+   constexpr float GAP = 32;
+   float width = getWidth();
+   for (auto& entry : _entries){
+      float w = measureText(entry->_text, theme->font).x + theme->metrics.padX * 2;
+      if (!entry->_shortcut.empty()) w += GAP + measureText(entry->_shortcut, theme->font).x;
+      width = std::max(width, w);
+   }
    Rect<float> r;
-   float maxWidth = 0;
    float yPos = 0;
    for (auto& entry : _entries){
       auto textSize = measureText(entry->_text, theme->font);
-      r.width = getWidth();
+      r.width = width;
       r.height = textSize.y + _rowSpacing;
       entry->_area = r;
       r.y = yPos += r.height;
-      maxWidth = std::max(maxWidth, r.width);
    }
-   return {maxWidth, r.y};
+   return {width, r.y};
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -138,6 +154,12 @@ void DropDownMenu::close() {
 /////////////////////////////////////////////////////////////////////////////////////////
 void DropDownMenu::addEntry(std::shared_ptr<ReyTexture> icon, const std::string &text) {
    _entries.emplace_back(make_unique<Internal::MenuInterface::MenuEntry>(this, icon, text));
+   _on_change();
+}
+
+void DropDownMenu::addEntry(const std::string& text, const std::string& shortcut) {
+   _entries.emplace_back(make_unique<Internal::MenuInterface::MenuEntry>(this, nullptr, text));
+   _entries.back()->_shortcut = shortcut;
    _on_change();
 }
 
