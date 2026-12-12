@@ -231,6 +231,16 @@ int main(int argc, char** argv) {
    constexpr size_t ITEM_COUNT = 100000;
    auto treeTest = vlayoutr->make_child<Tree>("tree");
    auto treeRoot = treeTest->setRoot(Tree::createItem("root"));
+   //a few levels to open and shut
+   for (auto folder : {"Documents", "Pictures", "Music"}) {
+      auto item = Tree::createItem(folder);
+      for (auto sub : {"2025", "2026"}) {
+         auto year = Tree::createItem(sub);
+         for (auto leaf : {"notes.txt", "draft.txt"}) year->push_back(Tree::createItem(leaf));
+         item->push_back(std::move(year));
+      }
+      treeRoot->push_back(std::move(item));
+   }
 
    auto work = [&](const auto& e) {
       for (int i=0; i<ITEM_COUNT; i++) {

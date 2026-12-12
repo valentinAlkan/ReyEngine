@@ -75,6 +75,22 @@ namespace ReyEngine {
          int segments = 8;       //per rounded corner
       };
 
+      /////////////////////////////////////////////////////////////////////////////////////////
+      // How trees draw their rows' arrows (open: pointing down; shut: pointing right), and their indent
+      struct TreeLook {
+         enum class Arrow {CHEVRON, TRIANGLE};
+         Arrow arrow = Arrow::CHEVRON;
+         float indent = 18;            //pixels a generation in; its arrow in the middle of it
+         float arrowSize = 9;          //across its wide side
+         float arrowThickness = 1.5f;  //a chevron's strokes (rounded at their ends and the bend)
+         bool arrowMuted = true;       //the muted text colour (else the text's)
+         /// lines from an open row's arrow down to its children: none, the selected row's only, or every open row's
+         enum class Lines {NONE, SELECTED, ALL};
+         Lines lines = Lines::NONE;
+         ColorRGBA lineColor {0x9A, 0xA1, 0xAC, 0x80};
+         float lineThickness = 1;
+      };
+
       template <typename T>
       struct Margins {
          Margins() = default;
@@ -141,6 +157,7 @@ namespace ReyEngine {
 
       Style::Palette palette;
       Style::Metrics metrics;
+      Style::TreeLook tree;
       std::shared_ptr<ReyEngine::ReyEngineFont> font;
       float layoutMargin = 2; //only used by layouts - adds space BETWEEN all children
       Style::Margins<float> widgetPadding; //only used for anchoring - adds pixel buffer around our edges - this is usually the one you want
