@@ -23,6 +23,63 @@ namespace {
 }
 
 int main(){
+   {  // colliders added, replaced and taken out: the world answers as one made afresh of the same, in the same order
+      // (each collider's own tree, under a tree of them: only that's made again as one changes)
+      auto boxAt = [](float x, float y, float z, float s){return Aabb{{x - s, y - s, z - s}, {x + s, y + s, z + s}};};
+      auto trianglesOf = [](const Aabb& b){
+         PhysicsWorld3D w;
+         w.addStaticBox(b);
+         std::vector<Triangle> out;
+         for (uint32_t i = 0; i < w.triangleCount(); i++) out.push_back(w.triangle(i));
+         return out;
+      };
+      PhysicsWorld3D changed;
+      std::vector<ColliderId> ids;
+      for (int i = 0; i < 12; i++) ids.push_back(changed.addStaticMesh(trianglesOf(boxAt((float)(i % 4) * 3, 0, (float)(i / 4) * 3, 1)), i % 3 == 0 ? 2u : 1u, (uint64_t)i));
+      std::vector<Triangle> ground{{{-10, -1, -10}, {-10, -1, 20}, {20, -1, 20}}, {{-10, -1, -10}, {20, -1, 20}, {20, -1, -10}}};
+      const ColliderId groundId = changed.addStaticMesh(ground, 1, 99);
+      CHECK(changed.raycast({0, 5, 0}, {0, -1, 0}, 10).has_value()); //(its trees made)
+      CHECK(changed.replaceStaticMesh(ids[5], trianglesOf(boxAt(4, 2, 4, 0.5f))));
+      CHECK(changed.remove(ids[2]));
+      CHECK(changed.replaceStaticMesh(ids[0], trianglesOf(boxAt(0, 0, 0, 0.6f))));
+      // afresh: the same, in the order the changed world has them (those replaced, last)
+      PhysicsWorld3D fresh;
+      for (int i : {1, 3, 4, 6, 7, 8, 9, 10, 11}) fresh.addStaticMesh(trianglesOf(boxAt((float)(i % 4) * 3, 0, (float)(i / 4) * 3, 1)), i % 3 == 0 ? 2u : 1u, (uint64_t)i);
+      fresh.addStaticMesh(ground, 1, 99);
+      fresh.addStaticMesh(trianglesOf(boxAt(4, 2, 4, 0.5f)), 1, 5);
+      fresh.addStaticMesh(trianglesOf(boxAt(0, 0, 0, 0.6f)), 2, 0);
+      CHECK(changed.triangleCount() == fresh.triangleCount() && changed.colliderCount() == fresh.colliderCount());
+      bool same = true;
+      for (uint32_t i = 0; i < changed.triangleCount(); i++) {
+         const Triangle& a = changed.triangle(i);
+         const Triangle& b = fresh.triangle(i);
+         same = same && a.a == b.a && a.b == b.b && a.c == b.c && changed.tagOf(i) == fresh.tagOf(i) && changed.activeEdges(i) == fresh.activeEdges(i);
+      }
+      CHECK(same);
+      std::mt19937 rng(7);
+      std::uniform_real_distribution<float> u(-2, 12);
+      int hits = 0;
+      for (int k = 0; k < 400; k++) {
+         const V3 from(u(rng), u(rng) * 0.5f + 3, u(rng)), to(u(rng), -1.5f, u(rng));
+         const uint32_t mask = k % 4 == 0 ? 2u : k % 4 == 1 ? 1u : ALL_LAYERS;
+         const auto a = changed.raycast(from, to - from, 1, mask), b = fresh.raycast(from, to - from, 1, mask);
+         same = same && a.has_value() == b.has_value() && (!a || (a->distance == b->distance && a->triangle == b->triangle && a->tag == b->tag));
+         hits += a.has_value();
+         std::vector<uint32_t> inA, inB;
+         const Aabb box = boxAt(from.x, from.y - 3, from.z, 1.5f);
+         changed.trianglesIn(box, inA, mask);
+         fresh.trianglesIn(box, inB, mask);
+         same = same && inA == inB;
+         const Capsule cap{{from.x, 0, from.z}, {from.x, 1, from.z}, 0.8f};
+         const auto ca = changed.contacts(cap, mask), cb = fresh.contacts(cap, mask);
+         same = same && ca.size() == cb.size();
+         for (size_t i = 0; same && i < ca.size(); i++) same = ca[i].tag == cb[i].tag && ca[i].depth == cb[i].depth;
+      }
+      CHECK(same && hits > 100);
+      CHECK(changed.raycast({4, 5, 4}, {0, -1, 0}, 10)->tag == 5); //(the box put higher, met)
+      CHECK(changed.raycast({6, 5, 0}, {0, -1, 0}, 10)->tag == 99); //(the one taken out, not: the ground)
+      (void)groundId;
+   }
    const Triangle tri{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}};
    {  // the nearest point on a triangle, from each kind of region
       CHECK(nearV(closestPointOnTriangle({0.2f, 5, 0.2f}, tri), {0.2f, 0, 0.2f})); //over the face

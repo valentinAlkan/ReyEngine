@@ -36,8 +36,9 @@ namespace ReyEngine::Physics3D {
    /// touches). Maths only: it knows nothing of nodes or drawing, so it can be tested and run headless. The game keeps
    /// it in step with the scene.
    ///
-   /// It holds two kinds of collider. Static ones are made of triangles (level geometry, boxes); adding or removing them
-   /// rebuilds its tree of triangles at the next query. Shapes (capsules, turned boxes) are moved by the game as often as
+   /// It holds two kinds of collider. Static ones are made of triangles (level geometry, boxes): each has its own tree of
+   /// its triangles, made as it's added, under a tree of the colliders; adding, replacing or removing one rebuilds only
+   /// that tree of colliders (at the next query), so a level of thousands of triangles changes cheaply. Shapes (capsules, turned boxes) are moved by the game as often as
    /// it likes, cheaply: a body's hit zones, say. For now shapes are met by raycasts only: capsule contacts and overlaps
    /// (a character walking) pass through them. Rigid bodies (RigidBodies3D) collide with its static triangles.
    class PhysicsWorld3D {
@@ -49,7 +50,7 @@ namespace ReyEngine::Physics3D {
       /// a box turned by rotation's axes (three unit vectors, its local x, y and z, in world space) about its center
       ColliderId addStaticBox(const V3& center, const V3& halfExtents, const std::array<V3, 3>& axes, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
       /// Give a static collider other triangles (a destructible's, once it's been carved), keeping its id, layers and
-      /// tag; false if there's no such static collider. The tree's rebuilt at the next query, as for adding one.
+      /// tag; false if there's no such static collider. As cheap as adding one: only its own tree's made again.
       bool replaceStaticMesh(ColliderId id, std::vector<Triangle> triangles);
       /// a shape, moved with moveShape; met by raycasts only (see above)
       ColliderId addShape(const Capsule& capsule, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
@@ -80,7 +81,7 @@ namespace ReyEngine::Physics3D {
       /// Which of a triangle's edges (bit 0: ab, 1: bc, 2: ca) are real edges of its collider's surface: those no other
       /// of its triangles shares, and those at a convex corner. The others are seams across a flat surface (or the
       /// bottom of a hollow), which something sliding over it mustn't catch on.
-      [[nodiscard]] uint8_t activeEdges(uint32_t index) const {rebuildIfNeeded(); return _activeEdges[index];}
+      [[nodiscard]] uint8_t activeEdges(uint32_t index) const {return _activeEdges[index];}
       /// the static collider a triangle's part of, and its tag
       [[nodiscard]] ColliderId colliderOf(uint32_t index) const {return ownerOf(index).id;}
       [[nodiscard]] uint64_t tagOf(uint32_t index) const {return ownerOf(index).tag;}
@@ -92,9 +93,15 @@ namespace ReyEngine::Physics3D {
          uint32_t layers;
          uint64_t tag;
          uint32_t firstTriangle, triangleCount;
+         Bvh3D tree;   //of its triangles (items: from firstTriangle)
+         Aabb bounds;  //of them all
       };
       struct TriangleOwner {uint32_t collider;}; //index into _colliders
       void rebuildIfNeeded() const;
+      /// each triangle of a collider's: which of its edges are real edges (see activeEdges), into _activeEdges
+      void findActiveEdges(const Collider& collider);
+      /// each static triangle whose box overlaps this one, of colliders in the mask (in no order)
+      void eachTriangleIn(const Aabb& box, uint32_t mask, const std::function<void(uint32_t triangle)>& each) const;
       ColliderId add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag, ColliderId id = NO_COLLIDER);
       const Collider& ownerOf(uint32_t triangle) const {return _colliders[_owners[triangle].collider];}
 
@@ -113,9 +120,9 @@ namespace ReyEngine::Physics3D {
       std::vector<Triangle> _triangles;
       std::vector<TriangleOwner> _owners;
       ColliderId _nextId = 1;
-      mutable Bvh3D _tree;
-      mutable std::vector<uint8_t> _activeEdges;
-      mutable bool _dirty = false;
+      mutable Bvh3D _tree;   //of the static colliders (items: their indices in _colliders)
+      std::vector<uint8_t> _activeEdges;
+      mutable bool _dirty = false; //the tree of colliders is to be made again
       uint64_t _revision = 0;
    };
 }

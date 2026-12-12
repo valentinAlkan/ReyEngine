@@ -8,11 +8,19 @@ using namespace ReyEngine::Physics3D;
 ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers, uint64_t tag, ColliderId id) {
    if (id == NO_COLLIDER) id = _nextId++;
    const auto colliderIndex = (uint32_t)_colliders.size();
-   _colliders.push_back({id, layers, tag, (uint32_t)_triangles.size(), (uint32_t)triangles.size()});
+   Collider made{id, layers, tag, (uint32_t)_triangles.size(), (uint32_t)triangles.size(), {}, {}};
+   std::vector<Aabb> boxes;
+   boxes.reserve(triangles.size());
    for (auto& t : triangles) {
       _triangles.push_back(t);
       _owners.push_back({colliderIndex});
+      boxes.push_back(t.bounds());
+      made.bounds.add(boxes.back());
    }
+   made.tree.build(boxes);
+   _colliders.push_back(std::move(made));
+   _activeEdges.resize(_triangles.size(), 7);
+   findActiveEdges(_colliders.back());
    _dirty = true;
    _revision++;
    return id;
@@ -89,6 +97,7 @@ bool PhysicsWorld3D::remove(ColliderId id) {
    const uint32_t first = it->firstTriangle, count = it->triangleCount;
    _triangles.erase(_triangles.begin() + first, _triangles.begin() + first + count);
    _owners.erase(_owners.begin() + first, _owners.begin() + first + count);
+   _activeEdges.erase(_activeEdges.begin() + first, _activeEdges.begin() + first + count);
    const auto removedIndex = (uint32_t)(it - _colliders.begin());
    _colliders.erase(it);
    // those after it move down, triangles and all
@@ -126,18 +135,22 @@ Aabb PhysicsWorld3D::bounds() const {
 /////////////////////////////////////////////////////////////////////////////////////////
 void PhysicsWorld3D::rebuildIfNeeded() const {
    if (!_dirty) return;
-   std::vector<Aabb> boxes(_triangles.size());
-   for (size_t i = 0; i < _triangles.size(); i++) boxes[i] = _triangles[i].bounds();
+   std::vector<Aabb> boxes(_colliders.size());
+   for (size_t i = 0; i < _colliders.size(); i++) boxes[i] = _colliders[i].bounds;
    _tree.build(boxes);
+   _dirty = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::findActiveEdges(const Collider& collider) {
    // Each collider's edges: those its triangles share at a flat or hollow fold are seams; the rest are real edges. An
    // edge's ends must be the same points in both triangles (as a mesh of shared vertices has them).
-   _activeEdges.assign(_triangles.size(), 7);
    struct Side {V3 lo, hi; uint32_t triangle; uint8_t edge;};
    auto before = [](const V3& a, const V3& b){return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;};
    auto far = [](const Triangle& t, uint8_t edge){return edge == 0 ? t.c : edge == 1 ? t.a : t.b;}; //the corner off it
    std::vector<Side> sides;
-   for (const Collider& c : _colliders) {
-      sides.clear();
+   {
+      const Collider& c = collider;
       for (uint32_t t = c.firstTriangle; t < c.firstTriangle + c.triangleCount; t++) {
          const std::array<V3, 3> v{_triangles[t].a, _triangles[t].b, _triangles[t].c};
          for (uint8_t e = 0; e < 3; e++) {
@@ -170,16 +183,23 @@ void PhysicsWorld3D::rebuildIfNeeded() const {
          i = j;
       }
    }
-   _dirty = false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::eachTriangleIn(const Aabb& box, uint32_t mask, const std::function<void(uint32_t)>& each) const {
+   rebuildIfNeeded();
+   _tree.query(box, [&](uint32_t c){
+      const Collider& collider = _colliders[c];
+      if (!(collider.layers & mask)) return;
+      collider.tree.query(box, [&](uint32_t local){each(collider.firstTriangle + local);});
+   });
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void PhysicsWorld3D::trianglesIn(const Aabb& box, std::vector<uint32_t>& out, uint32_t mask) const {
    rebuildIfNeeded();
    out.clear();
-   _tree.query(box, [&](uint32_t t){
-      if (ownerOf(t).layers & mask && _triangles[t].bounds().overlaps(box)) out.push_back(t);
-   });
+   eachTriangleIn(box, mask, [&](uint32_t t){out.push_back(t);});
    std::sort(out.begin(), out.end());
 }
 
@@ -188,15 +208,19 @@ std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direct
    rebuildIfNeeded();
    uint32_t hitTriangle = 0;
    std::optional<float> best;
-   auto nearest = _tree.raycast(origin, direction, maxDistance, [&](uint32_t triangle, float maxT) -> std::optional<float> {
-      if (!(ownerOf(triangle).layers & mask)) return {};
-      auto t = rayTriangle(origin, direction, _triangles[triangle], maxT);
-      // the same distance as one already hit (an edge two triangles share): keep the first in the world's order
-      if (t && (!best || *t < *best || (*t == *best && triangle < hitTriangle))) {
-         best = t;
-         hitTriangle = triangle;
-      }
-      return t;
+   auto nearest = _tree.raycast(origin, direction, maxDistance, [&](uint32_t c, float reach) -> std::optional<float> {
+      const Collider& collider = _colliders[c];
+      if (!(collider.layers & mask)) return {};
+      return collider.tree.raycast(origin, direction, reach, [&](uint32_t local, float maxT) -> std::optional<float> {
+         const uint32_t triangle = collider.firstTriangle + local;
+         auto t = rayTriangle(origin, direction, _triangles[triangle], maxT);
+         // the same distance as one already hit (an edge two triangles share): keep the first in the world's order
+         if (t && (!best || *t < *best || (*t == *best && triangle < hitTriangle))) {
+            best = t;
+            hitTriangle = triangle;
+         }
+         return t;
+      });
    });
    std::optional<RayHit> hit;
    if (nearest) {
@@ -223,9 +247,8 @@ std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direct
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::vector<WorldContact> PhysicsWorld3D::contacts(const Capsule& capsule, uint32_t mask) const {
-   rebuildIfNeeded();
    std::vector<uint32_t> near;
-   _tree.query(capsule.bounds(), [&near](uint32_t triangle){near.push_back(triangle);});
+   eachTriangleIn(capsule.bounds(), mask, [&near](uint32_t triangle){near.push_back(triangle);});
    std::sort(near.begin(), near.end()); //in the world's order, whatever order the tree found them in
    std::vector<WorldContact> found;
    for (uint32_t triangle : near) {
