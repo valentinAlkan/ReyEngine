@@ -275,6 +275,14 @@ MoveResult CharacterController3D::move(const V3& velocity, float dt) {
    // onto it, so it doesn't hover there
    if (ground) {
       if (auto settled = dropOnto(_feet, probe / std::max(ground->y, 0.1f) + _settings.skin * 2)) {
+         // (a step up that settles back, as when the round bottom's pushed up by an edge it brushes and is then clear
+         // of: the feet didn't really jump, so what it settled undoes it, as far as it goes and no further)
+         const float settledBy = settled->y - _feet.y;
+         // And settled down from flat ground onto flat ground, it's come off a ledge (a low one, within the probe): a
+         // step down, eased over as any is. (Settled down a slope, or off its foot, it's only kept to the ground.)
+         constexpr float FLAT = 0.999f;
+         if (result.stepRise > 0 && settledBy < 0) result.stepRise = std::max(0.f, result.stepRise + settledBy);
+         else if (wasOnGround && _groundNormal.y > FLAT && ground->y > FLAT && settledBy < -_settings.skin * 4) result.stepRise += settledBy;
          _feet = *settled; //(straight down to a slope is further than the probe; and a hair more, to be sure to touch it)
       }
    }

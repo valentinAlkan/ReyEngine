@@ -199,6 +199,23 @@ int main(){
       for (int i = 0; i < 240 && down.feet().y > 0.1f; i++) {down.run({0, 0, 5}, STEP); fell = down.last.stepRise;}
       CHECK(down.last.stepped && near(fell, -0.3f, 0.01) && down.feet().y < 0.02f && down.body.isOnGround());
    }
+   {  // stepRise is only what the feet really jumped: running back and forth over a low lip (the round bottom brushing
+      // its edge, and pushed up a little, then settling back), all the rises add up to how far it's gone up, no more
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-20, 0, -40}, {20, 0.05f, -3}));
+      Walker w(world, {-15, 0, -3.1f});
+      w.run({}, 0.1f);
+      const float start = w.feet().y;
+      float rises = 0, most = 0;
+      for (int i = 0; i < 1200; i++) {
+         const float t = (float)i * STEP;
+         w.run({4, 0, 3 * std::sin(t * 9)}, STEP);
+         rises += w.last.stepRise;
+         most = std::max(most, std::fabs(rises - (w.feet().y - start)));
+      }
+      std::printf("over a lip: rises %.3f, risen %.3f, most apart %.3f\n", rises, w.feet().y - start, most);
+      CHECK(most < 0.02f);
+   }
    {  // the step height is what it says: 0.44 is stepped up, 0.46 isn't
       auto world = flatWorld();
       world.addStaticBox(Aabb({-1.5f, 0, -10}, {1.5f, 0.44f, -3}));
