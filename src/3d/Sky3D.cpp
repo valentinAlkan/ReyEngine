@@ -89,7 +89,7 @@ std::vector<ColorRGBA> ReyEngine::paintSky(const SkyLook& look, int width, int h
          Rgb c;
          if (up < 0) {
             // under the horizon: the haze, then what's below
-            c = mix(horizon, below, smooth(0, 0.08f, -up));
+            c = mix(horizon, below, smooth(0, 0.02f, -up));
          } else {
             c = mix(horizon, zenith, std::pow(up, 0.5f));
             // about the sun, brighter; and the haze at the horizon, brighter toward it
