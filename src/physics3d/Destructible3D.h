@@ -82,6 +82,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::vector<Triangle> getTriangles() const;
       /// how many times it's changed (so what's drawn of it can tell when to redo it)
       [[nodiscard]] uint32_t getRevision() const {return _revision;}
+      /// made another (put back as it was made, say): its revision still goes up, so what's drawn of it is redone
+      void become(DestructibleSolid3D other){const uint32_t revision = _revision; *this = std::move(other); _revision = revision + 1;}
       /// whether p is in what's left of it
       [[nodiscard]] bool contains(const V3& p) const;
    private:

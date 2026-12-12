@@ -158,7 +158,7 @@ void Canvas3D::loadGpuResources() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights) {
+void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights, const ColorRGBA& ambient) {
    std::array<int, MAX_LIGHTS> types{};
    std::array<Vec3<float>, MAX_LIGHTS> vectors;
    std::array<Vec3<float>, MAX_LIGHTS> colors;
@@ -182,7 +182,7 @@ void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights) {
    }
    for (auto& u : _uniforms) {
       u.viewPos.setValue(_camera3D.position);
-      u.ambient.setValue(colorToVec3(_ambient));
+      u.ambient.setValue(colorToVec3(ambient));
       u.lightCount.setValue(count);
       u.lightType.setValues(std::span(types).first(count));
       u.lightVector.setValues(std::span(vectors).first(count));
@@ -202,20 +202,31 @@ void Canvas3D::renderBackgroundLayer(RenderContext& renderContext) {
 void Canvas3D::renderScene3D(RenderContext& renderContext) {
    if (!_gpuLoaded) loadGpuResources();
    Internal::flushOrphaned3DResources();
+   //a borrowed scene isn't drawn within another borrowed scene (only one monitor deep)
+   if (_sceneSource && _borrowing) return;
+   Canvas3D& scene = _sceneSource ? *_sceneSource : *this;
+   struct Borrow {
+      explicit Borrow(Canvas3D* by) : mine(by->_sceneSource != nullptr) {if (mine) _borrowing = by;}
+      ~Borrow(){if (mine) _borrowing = nullptr;}
+      bool mine;
+   } borrow(this);
 
    //materials without a shader of their own get lit when there are lights, and are drawn flat otherwise
    std::vector<const Light3D*> lights;
-   for (auto& child : getChildren()) {
+   for (auto& child : scene.getChildren()) {
       if (auto drawable = child->as<Internal::Drawable3D>()) collectLights(drawable.value(), lights);
    }
    //panels have to be drawn into their textures before the 3D pass begins, since that can't be interrupted
-   for (auto& child : getChildren()) {
-      if (auto drawable = child->as<Internal::Drawable3D>()) renderPanels(renderContext, drawable.value());
+   //(not while a scene is borrowed: they keep their last picture then)
+   if (!_borrowing) {
+      for (auto& child : scene.getChildren()) {
+         if (auto drawable = child->as<Internal::Drawable3D>()) renderPanels(renderContext, drawable.value());
+      }
    }
 
    std::shared_ptr<ReyShader> defaultShader;
    if (!lights.empty()) {
-      uploadLightUniforms(lights);
+      uploadLightUniforms(lights, scene._ambient);
       defaultShader = _lightShader;
    }
 
@@ -225,10 +236,10 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       auto cameraMode = renderContext.cameraContext(_camera3D);
       std::vector<Deferred3D> deferred;
       // the sky first, behind everything; then the rest
-      for (auto& child : getChildren()) {
+      for (auto& child : scene.getChildren()) {
          if (auto sky = child->as<Sky3D>()) doRender3D(context3D, sky.value(), nullptr);
       }
-      for (auto& child : getChildren()) {
+      for (auto& child : scene.getChildren()) {
          if (child->as<Sky3D>()) continue;
          if (auto drawable = child->as<Internal::Drawable3D>()) {
             doRender3D(context3D, drawable.value(), &deferred);
@@ -288,7 +299,9 @@ void Canvas3D::renderPanels(RenderContext& renderContext, Internal::Drawable3D* 
          renderPanels(renderContext, childDrawable.value());
       } else if (auto isPanel = child->as<Canvas>()) {
          auto panel = isPanel.value();
-         if (panel->getVisible() && renderTargetOf(panel).ready()) renderOffscreen(renderContext, panel);
+         if (!panel->getVisible() || !renderTargetOf(panel).ready()) continue;
+         if (auto isCanvas3D = panel->as<Canvas3D>(); isCanvas3D && !isCanvas3D.value()->dueForRedraw()) continue;
+         renderOffscreen(renderContext, panel);
       }
    }
 }
@@ -296,6 +309,7 @@ void Canvas3D::renderPanels(RenderContext& renderContext, Internal::Drawable3D* 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas3D::drawPanel(const RenderContext3D& context, Canvas* panel) {
    if (!panel->getVisible()) return;
+   if (panel == _borrowing) return; //(its texture's what's being drawn into)
    auto& target = renderTargetOf(panel);
    if (!target.ready()) return;
    auto size = panel->getSize();

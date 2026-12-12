@@ -50,6 +50,18 @@ namespace ReyEngine {
       void setAmbientLight(const ColorRGBA& color){_ambient = color;}
       const ColorRGBA& getAmbientLight() const {return _ambient;}
 
+      // Another canvas's 3D scene to show instead of our own children, through our own camera: a second camera in the
+      // same world, such as a security monitor that is itself a panel in that scene. Its lights, sky and ambient light
+      // are used. Our own 2D widgets are still drawn over it. Null shows our own scene again. The source has to
+      // outlive this canvas (it's simplest when this canvas is a panel somewhere in the source's scene).
+      // While a borrowed scene is drawn, the panels in it are not redrawn (they keep their last picture), and this
+      // canvas's own panel is left out, so monitors can't draw each other without end.
+      void setSceneSource(Canvas3D* source){_sceneSource = source == this ? nullptr : source;}
+      [[nodiscard]] Canvas3D* getSceneSource() const {return _sceneSource;}
+      // As a panel, redraw only every n-th frame, keeping the last picture in between (1: every frame)
+      void setRedrawEvery(int frames){_redrawEvery = frames < 1 ? 1 : frames;}
+      [[nodiscard]] int getRedrawEvery() const {return _redrawEvery;}
+
    protected:
       // the 3D scene is the background layer. 2D widgets (in either layer) are drawn over it, like a HUD.
       void renderBackgroundLayer(RenderContext&) override;
@@ -81,11 +93,17 @@ namespace ReyEngine {
 
    private:
       void loadGpuResources();
-      void uploadLightUniforms(const std::vector<const Light3D*>& lights);
+      void uploadLightUniforms(const std::vector<const Light3D*>& lights, const ColorRGBA& ambient);
+      // as a panel: whether this frame is one to redraw on (counting the frames)
+      bool dueForRedraw(){return _redrawCount++ % _redrawEvery == 0;}
 
       Camera3D _camera3D;
       Node3D* _mousePick = nullptr; //while input is being dispatched, the node under the mouse
       ColorRGBA _ambient = {40, 40, 40, 255};
+      Canvas3D* _sceneSource = nullptr;
+      int _redrawEvery = 1;
+      unsigned _redrawCount = 0;
+      static inline Canvas3D* _borrowing = nullptr; //the canvas drawing a borrowed scene just now, if one is
 
       // GPU resources, created lazily on first render since they need a GL context
       bool _gpuLoaded = false;
