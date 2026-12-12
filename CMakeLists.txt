@@ -327,7 +327,10 @@ add_library(ReyEngine3D STATIC
         src/3d/Particles3D.cpp
         src/3d/Lines3D.cpp
         src/3d/SkinnedModel3D.cpp
+        src/3d/Sky3D.cpp
 )
+# (the sky's painted once, pixel by pixel: always optimised, or it takes seconds in a debug build)
+set_source_files_properties(src/3d/Sky3D.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 # most stuff is linked against and included with ReyEngine2D already. Since ReyEngine3D is linked against ReyEngine2D,
 # there's no need to link against much new stuff (for now)
@@ -482,6 +485,10 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyPhysics3DTest test/unit/physics3dTest.cpp)
     target_link_libraries(ReyPhysics3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyPhysics3DTest COMMAND ReyPhysics3DTest)
+    # the sky's picture: painted without a window
+    add_executable(ReySky3DTest test/unit/sky3dTest.cpp)
+    target_link_libraries(ReySky3DTest PRIVATE ReyEngine3D)
+    add_test(NAME ReySky3DTest COMMAND ReySky3DTest)
     add_executable(ReyDebris3DTest test/unit/debris3dTest.cpp)
     target_link_libraries(ReyDebris3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyDebris3DTest COMMAND ReyDebris3DTest)

@@ -1,4 +1,5 @@
 #include "Canvas3D.h"
+#include "Sky3D.h"
 #include "rlgl.h"
 #include <algorithm>
 #include <map>
@@ -223,7 +224,12 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       context3D.setEye(Vec3<float>(_camera3D.position));
       auto cameraMode = renderContext.cameraContext(_camera3D);
       std::vector<Deferred3D> deferred;
+      // the sky first, behind everything; then the rest
       for (auto& child : getChildren()) {
+         if (auto sky = child->as<Sky3D>()) doRender3D(context3D, sky.value(), nullptr);
+      }
+      for (auto& child : getChildren()) {
+         if (child->as<Sky3D>()) continue;
          if (auto drawable = child->as<Internal::Drawable3D>()) {
             doRender3D(context3D, drawable.value(), &deferred);
          }
