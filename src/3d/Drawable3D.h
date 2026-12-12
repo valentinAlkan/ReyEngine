@@ -147,6 +147,10 @@ namespace ReyEngine {
          /// how what it draws goes over what's behind it (its children each have their own): see Blend3D
          [[nodiscard]] inline Blend3D getBlend() const {return _blend;}
          inline void setBlend(Blend3D blend){_blend = blend;}
+         /// Seen only through its own canvas's camera: left out (with its children) when another canvas shows the scene
+         /// (Canvas3D::setSceneSource), as a first person view's held gun is, which is drawn at the eye.
+         [[nodiscard]] inline bool getOwnViewOnly() const {return _ownViewOnly;}
+         inline void setOwnViewOnly(bool only){_ownViewOnly = only;}
       protected:
          virtual void render3D(RenderContext3D&) const = 0;
          virtual void render3DBegin(RenderContext3D&){}
@@ -154,6 +158,7 @@ namespace ReyEngine {
          virtual void __on_visibility_changed(){}
          bool _visible = true;
          Blend3D _blend = Blend3D::OPAQUE;
+         bool _ownViewOnly = false;
       private:
          Canvas3D* _canvas3D = nullptr;
       friend class ReyEngine::Canvas3D;

@@ -252,6 +252,7 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawable, std::vector<Deferred3D>* deferred) {
    if (!drawable->_visible) return;
+   if (_borrowing && drawable->_ownViewOnly) return; //(another's camera: not seen by it)
    context.push(drawable->getLocalTransform());
    if (deferred && drawable->_blend != Blend3D::OPAQUE) {
       const Transform3D at = context.getTransform();
