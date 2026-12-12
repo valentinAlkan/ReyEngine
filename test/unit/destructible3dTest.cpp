@@ -230,6 +230,46 @@ int main(){
       CHECK(all(heldUp({&base, &perched}, {}, {}, {{1, 0, corner}})[1], 0)); //(the base held by nothing: nor's what's on it)
       CHECK(all(heldUp({&perched}, {}, {}, {{0, RestingOn::LEVEL, corner}})[0], 1));
    }
+   {  // lying together any way: faces flat against each other (their area), sunk in (more), an edge (a little: the gap times its length)
+      const ConvexPolyhedron a = ConvexPolyhedron::box({0, 0.5f, 0}, {0.5f, 0.5f, 0.5f});
+      CHECK(near(joinedArea(a, ConvexPolyhedron::box({0, 1.5f, 0}, {0.5f, 0.5f, 0.5f}), 0.01f), 1.0, 0.01));
+      CHECK(near(joinedArea(a, ConvexPolyhedron::box({0.5f, 1.5f, 0}, {0.5f, 0.5f, 0.5f}), 0.01f), 0.5, 0.01));
+      CHECK(joinedArea(a, ConvexPolyhedron::box({0, 1.4f, 0}, {0.5f, 0.5f, 0.5f}), 0.01f) > 5);
+      CHECK(near(joinedArea(a, ConvexPolyhedron::box({1, 1.5f, 0}, {0.5f, 0.5f, 0.5f}), 0.01f), 0.01, 0.002));
+      CHECK(joinedArea(a, ConvexPolyhedron::box({0, 2, 0}, {0.5f, 0.5f, 0.5f}), 0.01f) == 0);
+   }
+   {  // what's built together stands together: a post at a slant, sunk into the ground, is held by it; a lintel between
+      // two pillars, glued to them, is held (not glued, it isn't); so's what hangs from it, glued under it; cut one pillar
+      // through and the lintel's held by the other; cut the other, and the lintel and what hangs from it fall
+      auto all = [](const std::vector<char>& h, char v){return std::all_of(h.begin(), h.end(), [v](char c){return c == v;});};
+      const ConvexPolyhedron ground = ConvexPolyhedron::box({0, -0.5f, 0}, {10, 0.5f, 10});
+      DestructibleSolid3D post(ConvexPolyhedron::box({}, {0.15f, 1, 0.15f}).transformed(Quat::axisAngle({1, 0, 0}, 0.2f).matrix(), {5, 0.9f, 0}));
+      CHECK(all(heldUp({&post}, {ground})[0], 1));
+      DestructibleSolid3D left(ConvexPolyhedron::box({-1, 1, 0}, {0.2f, 1, 0.2f}));
+      DestructibleSolid3D right(ConvexPolyhedron::box({1, 1, 0}, {0.2f, 1, 0.2f}));
+      DestructibleSolid3D lintel(ConvexPolyhedron::box({0, 1.8f, 0}, {0.8f, 0.2f, 0.2f})); //(between them, against their sides)
+      DestructibleSolid3D hanging(ConvexPolyhedron::box({0, 1.4f, 0}, {0.1f, 0.2f, 0.05f})); //(under it)
+      auto held = [&](bool glued){
+         std::vector<CellJoin> joins;
+         if (glued) {
+            for (const auto& j : joinsBetween(left, 0, lintel, 2)) joins.push_back(j);
+            for (const auto& j : joinsBetween(right, 1, lintel, 2)) joins.push_back(j);
+            for (const auto& j : joinsBetween(lintel, 2, hanging, 3)) joins.push_back(j);
+         }
+         return heldUp({&left, &right, &lintel, &hanging}, {ground}, {}, {}, joins);
+      };
+      CHECK(joinsBetween(left, 0, right, 1).empty() && joinsBetween(lintel, 2, hanging, 3).size() == 1);
+      auto h = held(false);
+      CHECK(all(h[0], 1) && all(h[1], 1) && all(h[2], 0) && all(h[3], 0));
+      h = held(true);
+      CHECK(all(h[2], 1) && all(h[3], 1));
+      CHECK(left.carve(ConvexPolyhedron::box({-1, 0.5f, 0}, {1, 0.05f, 1})).has_value());
+      h = held(true);
+      CHECK(left.components().size() == 2 && all(h[0], 1) && all(h[2], 1) && all(h[3], 1)); //(left's top, cut off, glued to the lintel: held by it)
+      CHECK(right.carve(ConvexPolyhedron::box({1, 0.5f, 0}, {0.3f, 0.05f, 1})).has_value());
+      h = held(true);
+      CHECK(all(h[2], 0) && all(h[3], 0));
+   }
    {  // fractured: as many pieces as asked (or as small as allowed), the volume kept
       const auto lump = jaggedLump({}, 0.5f, 3);
       const auto bits = fracture({lump}, 11, 6, 0.0001f);

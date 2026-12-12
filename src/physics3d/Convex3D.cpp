@@ -433,6 +433,17 @@ float Physics3D::touchingArea(const ConvexPolyhedron& a, const ConvexPolyhedron&
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+float Physics3D::joinedArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap) {
+   if (a.empty() || b.empty() || gap <= 0 || !a.bounds().grown(gap).overlaps(b.bounds())) return 0;
+   ConvexPolyhedron in = a;
+   for (const Plane& p : b.planes()) {
+      in = in.clipped({p.normal, p.offset + gap});
+      if (in.empty()) return 0;
+   }
+   return in.volume() / gap;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 V3 SplitMix64::direction() {
    for (;;) {
       const V3 v(range(-1, 1), range(-1, 1), range(-1, 1));

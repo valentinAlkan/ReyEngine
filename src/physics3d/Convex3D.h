@@ -103,6 +103,12 @@ namespace ReyEngine::Physics3D {
    /// a whose normal points up at least minUp (-1: any).
    [[nodiscard]] float touchingArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap, float minCos, float minUp = -1);
 
+   /// How much two solids lie together, any way (faces against each other, at an angle, or one sunk into the other):
+   /// the volume of a inside b grown by gap (each of its faces moved out that far), over gap. Two faces lying flat
+   /// against each other give their area, as touchingArea does; overlapping, more; an edge, a little (gap times its
+   /// length); a corner, next to none.
+   [[nodiscard]] float joinedArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap);
+
    /// The same random numbers on every platform (splitmix64), for shapes cut from a seed.
    class SplitMix64 {
    public:
