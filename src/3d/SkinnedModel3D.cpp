@@ -80,7 +80,54 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       model->_parts.push_back({part.name, std::move(*mesh), std::move(material)});
    }
    model->_bounds = bounds.value_or(Box<float>());
+   model->_boneBounds = boneBounds(data);
    return model;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<std::optional<Box<float>>> SkinnedModel3D::boneBounds(const SkinnedModelData& data) {
+   if (!data.skeleton) return {};
+   // each bone's box: around the vertices it moves, in its space as bound
+   const Skeleton& skeleton = *data.skeleton;
+   std::vector<std::optional<std::pair<V3, V3>>> range(skeleton.size()); //low, high
+   for (const SkinnedMeshData& part : data.meshes) {
+      for (size_t v = 0; v < part.vertexCount(); v++) {
+         for (int k = 0; k < 4; k++) {
+            if (part.weights[v][k] <= 0) continue;
+            const size_t bone = part.joints[v][k];
+            if (bone >= skeleton.size()) continue;
+            const V3 p = skeleton.bone(bone).inverseBind.point(part.positions[v]);
+            auto& r = range[bone];
+            if (!r) r = std::pair{p, p};
+            else r = std::pair{r->first.min(p), r->second.max(p)};
+         }
+      }
+   }
+   std::vector<std::optional<Box<float>>> boxes(skeleton.size());
+   for (size_t b = 0; b < skeleton.size(); b++) {
+      if (range[b]) boxes[b] = Box<float>(Pos3<float>(range[b]->first), Size3<float>(range[b]->second - range[b]->first));
+   }
+   return boxes;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<Box<float>> SkinnedModel3D::boundsInPose(const std::vector<std::optional<Box<float>>>& boneBounds, const std::vector<Mat4>& model) {
+   std::optional<std::pair<V3, V3>> all;
+   for (size_t b = 0; b < boneBounds.size() && b < model.size(); b++) {
+      if (!boneBounds[b]) continue;
+      // the bone's box moved by the bone: its centre moved, and its half size along each of the bone's axes, as they lie
+      const Mat4& m = model[b];
+      const V3 c = m.point(boneBounds[b]->center());
+      const V3 h = V3(boneBounds[b]->size()) * 0.5f;
+      const V3 reach(h.x * std::abs(m.m[0]) + h.y * std::abs(m.m[4]) + h.z * std::abs(m.m[8]),
+                     h.x * std::abs(m.m[1]) + h.y * std::abs(m.m[5]) + h.z * std::abs(m.m[9]),
+                     h.x * std::abs(m.m[2]) + h.y * std::abs(m.m[6]) + h.z * std::abs(m.m[10]));
+      const V3 low = c - reach, high = c + reach;
+      if (!all) all = std::pair{low, high};
+      else all = std::pair{all->first.min(low), all->second.max(high)};
+   }
+   if (!all) return {};
+   return Box<float>(Pos3<float>(all->first), Size3<float>(all->second - all->first));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -122,6 +169,7 @@ void SkinnedModelInstance3D::setPose(const std::vector<Mat4>& model) {
    _pose = model;
    _skinning.resize(skeleton.size());
    for (size_t i = 0; i < skeleton.size(); i++) _skinning[i] = toRaylib(model[i] * skeleton.bone(i).inverseBind);
+   _bounds = _model->boundsInPose(model);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

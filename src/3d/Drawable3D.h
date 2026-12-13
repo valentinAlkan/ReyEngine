@@ -5,6 +5,7 @@
 #include "Positionable3D.h"
 #include "Resources3D.h"
 #include "Shapes3D.h"
+#include "Frustum3D.h"
 
 namespace ReyEngine {
    class Canvas3D;
@@ -123,6 +124,16 @@ namespace ReyEngine {
       /// where the camera is, in the scene (to sort what's see-through, nearest last)
       [[nodiscard]] const Vec3<float>& getEye() const {return _eye;}
       void setEye(const Vec3<float>& eye){_eye = eye;}
+      /// what the camera sees, if what's drawn is to be culled to it (Canvas3D sets it; none: everything's drawn)
+      [[nodiscard]] const std::optional<Frustum3D>& getFrustum() const {return _frustum;}
+      void setFrustum(const std::optional<Frustum3D>& frustum){_frustum = frustum;}
+      /// whether any of a box in the current local space can be seen (with no frustum: yes)
+      [[nodiscard]] bool mayShow(const Box<float>& local) const {
+         return !_frustum || _frustum->mayShow(local, getTransform().matrix);
+      }
+      /// the nodes drawn, and those left out as the camera couldn't see them (Canvas3D counts them)
+      struct Counts {unsigned drawn = 0, culled = 0;};
+      Counts counts;
    private:
       [[nodiscard]] Material resolve(Material material, bool hasOwnShader) const {
          if (!hasOwnShader && _defaultShader) material.shader = _defaultShader->getShader();
@@ -131,6 +142,7 @@ namespace ReyEngine {
       std::shared_ptr<ReyShader> _defaultShader, _defaultSkinnedShader;
       std::vector<Transform3D> _stack;
       Vec3<float> _eye;
+      std::optional<Frustum3D> _frustum;
    };
 
    namespace Internal {
@@ -151,6 +163,10 @@ namespace ReyEngine {
          /// (Canvas3D::setSceneSource), as a first person view's held gun is, which is drawn at the eye.
          [[nodiscard]] inline bool getOwnViewOnly() const {return _ownViewOnly;}
          inline void setOwnViewOnly(bool only){_ownViewOnly = only;}
+         /// Around whatever this draws itself (not its children), in its local space; none if it can't say. Canvas3D
+         /// doesn't draw one whose box the camera can't see (its children it still asks); one without is always drawn.
+         /// Nodes the mouse picks are hit by it too (Node3D::intersectRay).
+         [[nodiscard]] virtual std::optional<Box<R_FLOAT>> getLocalBounds() const {return {};}
       protected:
          virtual void render3D(RenderContext3D&) const = 0;
          virtual void render3DBegin(RenderContext3D&){}

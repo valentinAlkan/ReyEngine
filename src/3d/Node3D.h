@@ -57,8 +57,7 @@ namespace ReyEngine {
       /// (Unpickable nodes are still offered input, as widgets outside the mouse are; it's just never "inside" them.)
       void setPickable(bool pickable){_pickable = pickable;}
       [[nodiscard]] bool getPickable() const {return _pickable;}
-      /// bounds of whatever this node draws, in local space. Nodes with no bounds can't be hit by the mouse.
-      [[nodiscard]] virtual std::optional<Box<R_FLOAT>> getLocalBounds() const {return {};}
+      // getLocalBounds() (Drawable3D's): nodes with no bounds can't be hit by the mouse, and are always drawn.
       /// distance along a scene space ray to where it hits this node (not its children), if it does.
       /// The default tests getLocalBounds() (as an oriented box); override for something more precise.
       [[nodiscard]] virtual std::optional<R_FLOAT> intersectRay(const Ray3D& sceneRay) const;

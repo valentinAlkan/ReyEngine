@@ -61,6 +61,12 @@ namespace ReyEngine {
       // As a panel, redraw only every n-th frame, keeping the last picture in between (1: every frame)
       void setRedrawEvery(int frames){_redrawEvery = frames < 1 ? 1 : frames;}
       [[nodiscard]] int getRedrawEvery() const {return _redrawEvery;}
+      // Leave out nodes whose bounds (getLocalBounds) the camera can't see; on unless turned off (to compare). Their
+      // children are still drawn, if seen; nodes without bounds always are.
+      void setFrustumCulling(bool cull){_frustumCulling = cull;}
+      [[nodiscard]] bool getFrustumCulling() const {return _frustumCulling;}
+      // the nodes drawn and those culled, the last time this canvas drew its scene
+      [[nodiscard]] RenderContext3D::Counts getDrawCounts() const {return _drawCounts;}
 
    protected:
       // the 3D scene is the background layer. 2D widgets (in either layer) are drawn over it, like a HUD.
@@ -103,6 +109,8 @@ namespace ReyEngine {
       Canvas3D* _sceneSource = nullptr;
       int _redrawEvery = 1;
       unsigned _redrawCount = 0;
+      bool _frustumCulling = true;
+      RenderContext3D::Counts _drawCounts;
       static inline Canvas3D* _borrowing = nullptr; //the canvas drawing a borrowed scene just now, if one is
 
       // GPU resources, created lazily on first render since they need a GL context

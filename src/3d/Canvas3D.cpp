@@ -234,6 +234,8 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       RenderContext3D context3D(defaultShader, lights.empty() ? _skinnedFlatShader : _skinnedLightShader);
       context3D.setEye(Vec3<float>(_camera3D.position));
       auto cameraMode = renderContext.cameraContext(_camera3D);
+      //what this camera sees, from the matrices it's drawn with (the camera's view, the projection for this target)
+      if (_frustumCulling) context3D.setFrustum(Frustum3D::fromCamera(rlGetMatrixModelview(), rlGetMatrixProjection()));
       std::vector<Deferred3D> deferred;
       // the sky first, behind everything; then the rest
       for (auto& child : scene.getChildren()) {
@@ -246,6 +248,7 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
          }
       }
       renderDeferred(context3D, deferred);
+      _drawCounts = context3D.counts;
    }
 }
 
@@ -254,11 +257,17 @@ void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawab
    if (!drawable->_visible) return;
    if (_borrowing && drawable->_ownViewOnly) return; //(another's camera: not seen by it)
    context.push(drawable->getLocalTransform());
-   if (deferred && drawable->_blend != Blend3D::OPAQUE) {
+   //out of the camera's sight: not drawn (its children may be in it, so they're still asked)
+   const auto bounds = drawable->getLocalBounds();
+   if (bounds && !context.mayShow(*bounds)) {
+      context.counts.culled++;
+   } else if (deferred && drawable->_blend != Blend3D::OPAQUE) {
+      context.counts.drawn++;
       const Transform3D at = context.getTransform();
       const Vec3<float> d = at.transform({0, 0, 0}) - context.getEye();
       deferred->push_back({drawable, at, d.dot(d)});
    } else {
+      context.counts.drawn++;
       drawable->render3DBegin(context);
       drawable->render3D(context);
       drawable->render3DEnd(context);

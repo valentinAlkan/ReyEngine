@@ -27,12 +27,24 @@ namespace ReyEngine {
       [[nodiscard]] std::optional<size_t> findPart(const std::string& name) const;
       /// around every part, at rest
       [[nodiscard]] Box<float> getBoundingBox() const {return _bounds;}
+      /// For each bone, around the vertices it moves (any weight), in the bone's own space as the mesh was bound to it;
+      /// none for a bone that moves none. A skinned vertex is its bones' moves of it, weighted (summing to 1), so it
+      /// lies within these boxes as its bones are posed: their union is around the model in any pose (boundsInPose).
+      [[nodiscard]] const std::vector<std::optional<Box<float>>>& getBoneBounds() const {return _boneBounds;}
+      /// around every part, posed: each bone's transform in the model's space (as SkinnedModelInstance3D::setPose)
+      [[nodiscard]] Box<float> boundsInPose(const std::vector<Animation3D::Mat4>& model) const {
+         return boundsInPose(_boneBounds, model).value_or(_bounds);
+      }
+      /// (what those are made with, without a GPU: the bones' boxes from a model's data, and their union posed)
+      [[nodiscard]] static std::vector<std::optional<Box<float>>> boneBounds(const Animation3D::SkinnedModelData& data);
+      [[nodiscard]] static std::optional<Box<float>> boundsInPose(const std::vector<std::optional<Box<float>>>& boneBounds, const std::vector<Animation3D::Mat4>& model);
    private:
       SkinnedModel3D() = default;
       std::shared_ptr<const Animation3D::Skeleton> _skeleton;
       std::vector<std::shared_ptr<const Animation3D::AnimationClip>> _clips;
       std::vector<Part> _parts;
       Box<float> _bounds;
+      std::vector<std::optional<Box<float>>> _boneBounds;
    };
 
    /// Draws a skinned model in a pose. It doesn't animate: whatever does (an Animator, a ragdoll) gives it the pose to
@@ -57,14 +69,15 @@ namespace ReyEngine {
       /// lines from each bone to its parent, over everything: to see what the animation's doing
       void setShowSkeleton(bool show){_showSkeleton = show;}
       [[nodiscard]] bool getShowSkeleton() const {return _showSkeleton;}
-      /// at rest (a pose can reach past it)
-      [[nodiscard]] std::optional<Box<R_FLOAT>> getLocalBounds() const override {return _model->getBoundingBox();}
+      /// around the model as posed (as last set): what's drawn, for the camera's culling, and what the mouse hits
+      [[nodiscard]] std::optional<Box<R_FLOAT>> getLocalBounds() const override {return _bounds;}
    protected:
       void render3D(RenderContext3D&) const override;
    private:
       std::shared_ptr<SkinnedModel3D> _model;
       std::vector<Animation3D::Mat4> _pose;
       std::vector<Matrix> _skinning;
+      Box<float> _bounds; //posed
       std::vector<bool> _partVisible;
       std::vector<std::shared_ptr<ReyMaterial>> _partMaterial; //this instance's own, where it has one
       bool _showSkeleton = false;
