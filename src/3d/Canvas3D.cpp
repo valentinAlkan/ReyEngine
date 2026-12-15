@@ -53,6 +53,33 @@ uniform vec3 haze;
 uniform float fogDensity;
 uniform vec4 finish;
 uniform int sunIndex;
+uniform sampler2D cameraDepth;
+uniform mat4 cameraVP, inverseVP;
+uniform float aoRadius;
+uniform vec2 grade;
+
+// Estimate the portion of the visible hemisphere blocked by nearby surfaces.
+// Reconstruct neighbours at pixel centres to keep a flat surface free of self-occlusion.
+float ambientVisibility(vec3 n, float distanceToEye) {
+    if (aoRadius <= 0.0 || distanceToEye > 45.0 || distanceToEye < .8) return 1.0;
+    vec4 clip = cameraVP * vec4(fragPosition, 1);
+    vec2 uv = .5 + .5 * clip.xy / clip.w;
+    vec2 size = vec2(textureSize(cameraDepth, 0));
+    vec2 radius = vec2(size.y / size.x, 1) * min(.13, .38 * aoRadius / clip.w);
+    vec2 axis = vec2(.7071, .7071);
+    float blocked = 0.0;
+    for (int i = 0; i < 12; ++i) {
+        axis = mat2(-.7374,.6755,-.6755,-.7374) * axis;
+        vec2 tap = (floor((uv + axis * radius * (float(i)+1.0)/12.0) * size) + .5) / size;
+        if (any(lessThan(tap,vec2(0))) || any(greaterThan(tap,vec2(1)))) continue;
+        vec4 other = inverseVP * vec4(vec3(tap, texture(cameraDepth,tap).r)*2.0-1.0,1);
+        vec3 delta = other.xyz / other.w - fragPosition;
+        float d = length(delta);
+        blocked += max(0.0, (dot(n,delta) - .012) / max(.001,d) - .08)
+                   * (1.0 - smoothstep(.12, 1.0, d / aoRadius));
+    }
+    return 1.0 - min(.54, blocked * .17) * (1.0 - smoothstep(24.0,45.0,distanceToEye));
+}
 uniform sampler2DShadow nearMap, farMap;
 uniform mat4 nearVP, farVP;
 uniform vec2 shadowExtent;
@@ -87,7 +114,7 @@ void main() {
     vec3 n = normalize(fragNormal);
     vec3 v = normalize(viewPos - fragPosition);
     float distEye = length(viewPos - fragPosition);
-    vec3 result = mix(ground, ambient, n.y * 0.5 + 0.5) * base;
+    vec3 result = mix(ground, ambient, n.y * 0.5 + 0.5) * base * ambientVisibility(n, distEye);
     // The default (white or empty) specular map retains the original highlights.
     vec2 gloss = finish.b == 0.0 && finish.a > 0.0 && finish.g > 0.0 ? finish.rg : vec2(0.3, 0.5);
     for (int i = 0; i < lightCount; i++) {
@@ -109,6 +136,8 @@ void main() {
         float spec = ndl > 0.0 ? pow(max(dot(n, normalize(l + v)), 0.0), exp2(7.0 - 4.0 * gloss.y)) : 0.0;
         result += (base * ndl + vec3(gloss.x) * spec) * lightColor[i] * attenuation;
     }
+    float luma = dot(result, vec3(.2126, .7152, .0722));
+    result = (mix(vec3(luma), result, grade.y) - .32) * grade.x + .32;
     float mist = max(distEye - 25.0, 0.0) * fogDensity;
     result = mix(result, haze, 1.0 - exp(-mist * (0.55 + mist)));
     finalColor = vec4(result, texel.a * colDiffuse.a * fragColor.a);
@@ -231,23 +260,25 @@ void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights, co
 /////////////////////////////////////////////////////////////////////////////////////////
 // Depth textures are owned by the framebuffers. Only meshes take part, never panels, overlays or particles.
 struct Canvas3D::DepthMaps {
-   int size;
-   unsigned fbo[2]{}, depth[2]{};
+   int size, width, height;
+   unsigned fbo[3]{}, depth[3]{};
    Matrix vp[2]{};
    std::shared_ptr<ReyShader> rigid, skinned;
    bool ready = true;
-   explicit DepthMaps(int resolution): size(resolution) {
+   DepthMaps(int resolution, int w, int h): size(resolution), width(w), height(h) {
       const char* fs = "#version 330\nvoid main(){}";
       rigid = ReyShader::makeShader(ShaderPrototype::fromMemory(LIGHT_VS, fs));
       skinned = ReyShader::makeShader(ShaderPrototype::fromMemory(SKINNED_VS, fs));
-      for (int i = 0; i < 2; ++i) {
+      for (int i = 0; i < 3; ++i) {
+         const bool camera = i == 2;
+         if (camera ? width == 0 : size == 0) continue;
          fbo[i] = rlLoadFramebuffer();
-         depth[i] = rlLoadTextureDepth(size, size, false);
+         depth[i] = rlLoadTextureDepth(camera ? width : size, camera ? height : size, false);
          glBindTexture(GL_TEXTURE_2D, depth[i]);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, camera ? GL_NONE : GL_COMPARE_REF_TO_TEXTURE);
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, camera ? GL_NEAREST : GL_LINEAR);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, camera ? GL_NEAREST : GL_LINEAR);
          glBindTexture(GL_TEXTURE_2D, 0);
          rlFramebufferAttach(fbo[i], depth[i], RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
          rlEnableFramebuffer(fbo[i]);
@@ -284,23 +315,37 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       for (size_t i = 0; i < std::min(lights.size(), MAX_LIGHTS); ++i)
          if (lights[i]->getType() == Light3D::Type::DIRECTIONAL) {sun = (int)i; break;}
    }
-   if (sun >= 0) {
+   bool ao = env.occlusion && !_borrowing;
+   const Matrix view = rlGetMatrixModelview(), projection = rlGetMatrixProjection();
+   if (sun >= 0 || ao) {
       rlDrawRenderBatchActive();
       ScopeScissor::ScopeSuspend clip;
       const unsigned previous = rlGetActiveFramebuffer();
       int viewport[4];
       glGetIntegerv(GL_VIEWPORT, viewport);
-      const Matrix view = rlGetMatrixModelview(), projection = rlGetMatrixProjection();
       const bool depthEnabled = glIsEnabled(GL_DEPTH_TEST);
-      const int size = std::clamp(env.resolution, 256, 4096);
-      if (!_depthMaps || _depthMaps->size != size) _depthMaps = std::make_shared<DepthMaps>(size);
+      const int size = sun >= 0 ? std::clamp(env.resolution, 256, 4096) : 0;
+      const int w = ao ? std::max(1, viewport[2]/2) : 0, h = ao ? std::max(1, viewport[3]/2) : 0;
+      if (!_depthMaps || _depthMaps->size != size || _depthMaps->width != w || _depthMaps->height != h)
+         _depthMaps = std::make_shared<DepthMaps>(size, w, h);
       auto& maps = *_depthMaps;
-      const Vector3 dir = (Vector3)static_cast<const DirectionalLight3D*>(lights[sun])->getGlobalDirection();
+      const Vector3 dir = sun < 0 ? Vector3{} : (Vector3)static_cast<const DirectionalLight3D*>(lights[sun])->getGlobalDirection();
       const Vector3 up = std::abs(dir.y) > 0.98f ? Vector3{0,0,1} : Vector3{0,1,0};
       rlEnableDepthTest();
       rlViewport(0, 0, size, size);
-      if (!maps.ready) sun = -1;
-      for (int i = 0; maps.ready && i < 2; i++) {
+      if (!maps.ready) {sun = -1; ao = false;}
+      auto drawDepth = [&](int i, Matrix modelView, Matrix proj){
+         rlEnableFramebuffer(maps.fbo[i]);
+         glClear(GL_DEPTH_BUFFER_BIT);
+         rlSetMatrixModelview(modelView);
+         rlSetMatrixProjection(proj);
+         RenderContext3D depth(maps.rigid, maps.skinned);
+         depth.setFrustum(Frustum3D::fromCamera(modelView, proj));
+         for (auto& child : scene.getChildren())
+            if (auto drawable = child->as<Internal::Drawable3D>()) renderDepth(depth, drawable.value());
+         rlDrawRenderBatchActive();
+      };
+      for (int i = 0; sun >= 0 && i < 2; i++) {
          // Snap in light space. A stationary surface keeps its texels as the camera moves.
          const float r = i ? env.farShadow : env.nearShadow;
          const float step = 2 * r / size, reach = env.farShadow * 2;
@@ -309,22 +354,18 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          light.m13 = std::round(light.m13 / step) * step;
          const Matrix ortho = MatrixOrtho(-r, r, -r, r, 0.1, 2 * reach);
          maps.vp[i] = MatrixMultiply(light, ortho);
-         rlEnableFramebuffer(maps.fbo[i]);
-         glClear(GL_DEPTH_BUFFER_BIT);
-         rlSetMatrixModelview(light);
-         rlSetMatrixProjection(ortho);
-         RenderContext3D depth(maps.rigid, maps.skinned);
-         depth.setFrustum(Frustum3D::fromCamera(light, ortho));
-         for (auto& child : scene.getChildren())
-            if (auto drawable = child->as<Internal::Drawable3D>()) renderDepth(depth, drawable.value());
-         rlDrawRenderBatchActive();
+         drawDepth(i, light, ortho);
+      }
+      if (ao) {
+         rlViewport(0, 0, w, h);
+         drawDepth(2, view, projection);
       }
       rlSetMatrixModelview(view);
       rlSetMatrixProjection(projection);
       if (!depthEnabled) rlDisableDepthTest();
       rlEnableFramebuffer(previous);
       rlViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-   }
+   } else _depthMaps.reset();
    for (const auto& program : {_lightShader, _skinnedLightShader}) {
       const Shader& s = program->getShader();
       auto loc = [&](const char* name){return GetShaderLocation(s, name);};
@@ -334,6 +375,17 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       SetShaderValue(s, loc("haze"), &haze, SHADER_UNIFORM_VEC3);
       SetShaderValue(s, loc("fogDensity"), &env.fogDensity, SHADER_UNIFORM_FLOAT);
       SetShaderValue(s, loc("sunIndex"), &sun, SHADER_UNIFORM_INT);
+      const float radius = ao ? env.occlusionRadius : 0;
+      const float grade[] = {env.contrast, env.saturation};
+      SetShaderValue(s, loc("grade"), grade, SHADER_UNIFORM_VEC2);
+      SetShaderValue(s, loc("aoRadius"), &radius, SHADER_UNIFORM_FLOAT);
+      if (ao) {
+         const int cameraSlot = 14;
+         Matrix vp = MatrixMultiply(view, projection);
+         SetShaderValue(s, loc("cameraDepth"), &cameraSlot, SHADER_UNIFORM_INT);
+         SetShaderValueMatrix(s, loc("cameraVP"), vp);
+         SetShaderValueMatrix(s, loc("inverseVP"), MatrixInvert(vp));
+      }
       const int nearSlot = 12, farSlot = 13;
       SetShaderValue(s, loc("nearMap"), &nearSlot, SHADER_UNIFORM_INT);
       SetShaderValue(s, loc("farMap"), &farSlot, SHADER_UNIFORM_INT);
@@ -343,6 +395,11 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          SetShaderValueMatrix(s, loc("nearVP"), _depthMaps->vp[0]);
          SetShaderValueMatrix(s, loc("farVP"), _depthMaps->vp[1]);
       }
+   }
+   if (ao) {
+      rlActiveTextureSlot(14);
+      rlEnableTexture(_depthMaps->depth[2]);
+      rlActiveTextureSlot(0);
    }
    if (sun >= 0) {
       for (int i = 0; i < 2; i++) {
@@ -388,7 +445,6 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
    std::shared_ptr<ReyShader> defaultShader;
    if (!lights.empty()) {
       uploadLightUniforms(lights, scene._ambient);
-      prepareEnvironment(scene, lights);
       defaultShader = _lightShader;
    }
 
@@ -396,6 +452,7 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       RenderContext3D context3D(defaultShader, lights.empty() ? _skinnedFlatShader : _skinnedLightShader);
       context3D.setEye(Vec3<float>(_camera3D.position));
       auto cameraMode = renderContext.cameraContext(_camera3D);
+      if (!lights.empty()) prepareEnvironment(scene, lights);
       //what this camera sees, from the matrices it's drawn with (the camera's view, the projection for this target)
       if (_frustumCulling) context3D.setFrustum(Frustum3D::fromCamera(rlGetMatrixModelview(), rlGetMatrixProjection()));
       std::vector<Deferred3D> deferred;
@@ -412,7 +469,7 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       renderDeferred(context3D, deferred);
       _drawCounts = context3D.counts;
       if (_depthMaps) {
-         for (int slot : {12, 13}) {rlActiveTextureSlot(slot); rlDisableTexture();}
+         for (int slot : {12, 13, 14}) {rlActiveTextureSlot(slot); rlDisableTexture();}
          rlActiveTextureSlot(0);
       }
    }

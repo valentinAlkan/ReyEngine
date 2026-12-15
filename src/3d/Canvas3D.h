@@ -53,6 +53,9 @@ namespace ReyEngine {
          bool hemispheric = false;
          float fogDensity = 0, nearShadow = 0, farShadow = 0;
          int resolution = 2048;
+         bool occlusion = false; // half-size depth buffer, radius in scene units
+         float occlusionRadius = .7f;
+         float contrast = 1, saturation = 1;
       };
       void setEnvironment(const Environment& environment){_environment = environment;}
       void setAmbientLight(const ColorRGBA& color){_ambient = color;}
