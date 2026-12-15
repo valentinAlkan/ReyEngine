@@ -30,6 +30,7 @@ namespace ReyEngine{
          minSliderValue = newRange.x;
          maxSlidervalue = newRange.y;
          _range = {minSliderValue, maxSlidervalue};
+         sliderValue = Math::clamp(minSliderValue, maxSlidervalue, sliderValue);
          _compute_appearance();
       }
       // Set the visible amount (page size) - determines grabber size
@@ -49,7 +50,40 @@ namespace ReyEngine{
          if (publish) _publish_slider_val<EventSliderValueChanged>();
          _compute_appearance();
       }
-      inline Fraction getSliderPct() const {return _range.pct(sliderValue);}
+      inline Fraction getSliderPct() const {return minSliderValue == maxSlidervalue ? Fraction(0.f) : _range.pct(sliderValue);}
+      void setReadOnly(bool readOnly){
+         _readOnly = readOnly;
+         if (readOnly) {
+            _is_dragging = false;
+            if (isFocused()) setFocused(false);
+         }
+      }
+      bool isReadOnly() const {return _readOnly;}
+      void nudge(int direction){
+         if (!_readOnly && getIsEnabled()) setSliderValue(sliderValue + direction * _nudgeAmount);
+      }
+
+      // Shared by the widget and custom-drawn overlays. Values include partial segments.
+      static void drawBar(Rect<float> rect, float pct, const Style::SliderLook& look,
+                          ColorRGBA track, ColorRGBA fill, bool vertical = false) {
+         using Appearance = Style::SliderLook::Appearance;
+         const float length = vertical ? rect.height : rect.width;
+         if (rect.width <= 0 || rect.height <= 0) return;
+         const int count = look.appearance == Appearance::SEGMENTED ? std::clamp(look.segments, 1, 1024) : 1;
+         const float gap = std::clamp(look.segmentSpacing, 0.f, length / count);
+         const float cell = (length - (count-1)*gap) / count;
+         auto strip = [&](float offset, float size, ColorRGBA color){
+            if (size <= 0) return;
+            if (look.reverse) offset = length - offset - size;
+            if (vertical) drawRectangle(Rect<float>(rect.x, rect.y+offset, rect.width, size), color);
+            else drawRectangle(Rect<float>(rect.x+offset, rect.y, size, rect.height), color);
+         };
+         for (int i = 0; i < count; ++i) {
+            const float at = i * (cell + gap);
+            strip(at, cell, track);
+            if (look.showFill.value_or(true)) strip(at, cell * std::clamp(pct * count - i, 0.f, 1.f), fill);
+         }
+      }
       inline void setSliderPct(Fraction pct, bool publish=true){setSliderValue(_range.lerp(pct), publish);}
 
       Slider(SliderType sliderDir)
@@ -71,9 +105,38 @@ namespace ReyEngine{
       }
    protected:
       Handled _unhandled_input(const InputEvent& e) override {
+         if (_readOnly || !getIsEnabled()) return nullptr;
          auto mouseEvent = e.isMouse();
          if (!mouseEvent) return nullptr;
          auto localPos = mouseEvent.value()->getLocalPos();
+         if (theme->slider.appearance != Style::SliderLook::Appearance::SCROLLBAR) {
+            const bool vertical = sliderType == SliderType::VERTICAL;
+            const float length = vertical ? getHeight() : getWidth();
+            const float end = theme->slider.showNudgeButtons.value_or(false) ? std::min(length/3, vertical ? getWidth() : getHeight()) : 0;
+            const float at = vertical ? localPos.y : localPos.x;
+            if (auto button = e.isEvent<InputEventMouseButton>()) {
+               if (button.value()->button != InputInterface::MouseButton::LEFT) return nullptr;
+               if (button.value()->isDown && mouseEvent.value()->isInside()) {
+                  setFocused(true);
+                  if (at < end || at > length-end) {
+                     nudge((at < end ? -1 : 1) * (theme->slider.reverse ? -1 : 1));
+                     return this;
+                  }
+                  _is_dragging = true;
+                  _publish_slider_val<EventSliderPressed>();
+               } else if (!button.value()->isDown && _is_dragging) {
+                  _is_dragging = false;
+                  _publish_slider_val<EventSliderReleased>();
+                  return this;
+               }
+            }
+            if (_is_dragging && length > 2*end && (e.isEvent<InputEventMouseMotion>() || e.isEvent<InputEventMouseButton>())) {
+               const float pct = std::clamp((at-end)/(length-2*end), 0.f, 1.f);
+               setSliderPct(Fraction(theme->slider.reverse ? 1-pct : pct));
+               return this;
+            }
+            return nullptr;
+         }
          if (e.isEvent<InputEventMouseMotion>()){
             if (_is_dragging) {
                setFocused(true);
@@ -157,6 +220,35 @@ namespace ReyEngine{
             //fully rounded ends
             drawRectangleRounded(r, 1.0, metrics.segments, color);
          };
+         const auto& look = theme->slider;
+         using Appearance = Style::SliderLook::Appearance;
+         if (look.appearance != Appearance::SCROLLBAR) {
+            const bool vertical = sliderType == SliderType::VERTICAL;
+            const bool thumb = look.showGrabber.value_or(look.appearance == Appearance::SLIDER);
+            const float length = vertical ? getHeight() : getWidth();
+            const float breadth = vertical ? getWidth() : getHeight();
+            const float end = look.showNudgeButtons.value_or(false) ? std::min(length/3, breadth) : 0;
+            const float thickness = look.appearance == Appearance::SLIDER ? std::min(breadth,look.trackThickness) : breadth;
+            const float span = length - 2*end;
+            const float inset = (breadth-thickness)/2;
+            const float pct = getSliderPct().get();
+            auto box = [vertical](float x, float y, float w, float h){
+               return vertical ? Rect<float>(y,x,h,w) : Rect<float>(x,y,w,h);
+            };
+            drawBar(box(end,inset,span,thickness), pct, look, palette.border, palette.accent, vertical);
+            if (thumb) {
+               const float size = std::min({look.grabberSize, breadth, span});
+               const float pos = std::clamp(span*(look.reverse ? 1-pct : pct)-size/2, 0.f, span-size);
+               drawRectangle(box(end+pos,(breadth-size)/2,size,size), isFocused() ? palette.accentHover : palette.text);
+            }
+            if (end > 0) for (int side : {-1,1}) {
+               const float c = side < 0 ? end/2 : length-end/2;
+               auto point = [&](float x,float y){return box(c+x*end, breadth/2+y*end,0,0).pos();};
+               drawTriangle(point(.13f*side,0), point(-.12f*side,-.17f), point(-.12f*side,.17f), palette.text);
+            }
+            if (isFocused() && !_readOnly) theme->drawFocusRing(getSizeRect());
+            return;
+         }
          //the track between the nudge buttons
          pill(_track.embiggen(-2), palette.surface);
          //nudge buttons: a chevron, on a hover tint
@@ -256,6 +348,8 @@ namespace ReyEngine{
       bool _cursorInGrabber = false;
       bool _cursorInNudge0 = false;
       bool _cursorInNudge1 = false;
+      bool _readOnly = false;
+      void _on_focus_lost() override {_is_dragging = false;}
       bool _is_dragging = false;
       float _dragOffset = 0; // offset from mouse to grabber position when drag starts
       Rect<float> _grabber = {0, 0, 0, 0};
