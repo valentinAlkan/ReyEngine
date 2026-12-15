@@ -91,9 +91,9 @@ uniform float lightRange[MAX_LIGHTS];
 out vec4 finalColor;
 float filtered(sampler2DShadow depth, mat4 vp, float radius, vec3 n) {
     float texel = 1.0 / float(textureSize(depth, 0).x);
-    vec3 p = (vp * vec4(fragPosition + n * (1.6 * radius * texel), 1.0)).xyz * 0.5 + 0.5;
+    vec3 p = (vp * vec4(fragPosition + n * (.55 * radius * texel), 1.0)).xyz * 0.5 + 0.5;
     if (any(lessThan(p,vec3(0))) || any(greaterThan(p,vec3(1)))) return 1.0;
-    p.z -= 0.000035;
+    p.z -= 0.000008;
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -111,6 +111,13 @@ float visibility(float dist, vec3 n) {
 void main() {
     vec4 texel = texture(texture0, fragTexCoord);
     vec3 base = texel.rgb * colDiffuse.rgb * fragColor.rgb;
+    // Modulate tiled matte surfaces at a much larger scale without shifting the UVs.
+    if (finish.b == 0.0 && finish.g > 0.65 && finish.a > 0.0) {
+        vec2 uv = fragTexCoord;
+        float variation = sin(dot(uv,vec2(.49,.31))) * sin(dot(uv,vec2(.17,-.83)))
+                        + .48 * sin(dot(uv,vec2(-1.23,.64)) + sin(uv.y));
+        base *= 1.0 + .068 * variation;
+    }
     vec3 n = normalize(fragNormal);
     vec3 v = normalize(viewPos - fragPosition);
     float distEye = length(viewPos - fragPosition);
@@ -345,6 +352,13 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
             if (auto drawable = child->as<Internal::Drawable3D>()) renderDepth(depth, drawable.value());
          rlDrawRenderBatchActive();
       };
+      // Bias by projected triangle slope for the 3x3 filter, especially at grazing sun angles.
+      const bool biased = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+      float factor, units;
+      glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &factor);
+      glGetFloatv(GL_POLYGON_OFFSET_UNITS, &units);
+      glEnable(GL_POLYGON_OFFSET_FILL);
+      glPolygonOffset(1.85f, 2.f);
       for (int i = 0; sun >= 0 && i < 2; i++) {
          // Snap in light space. A stationary surface keeps its texels as the camera moves.
          const float r = i ? env.farShadow : env.nearShadow;
@@ -356,6 +370,8 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          maps.vp[i] = MatrixMultiply(light, ortho);
          drawDepth(i, light, ortho);
       }
+      glPolygonOffset(factor, units);
+      if (!biased) glDisable(GL_POLYGON_OFFSET_FILL);
       if (ao) {
          rlViewport(0, 0, w, h);
          drawDepth(2, view, projection);
