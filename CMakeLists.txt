@@ -436,6 +436,9 @@ endif()
 
 # Headless unit tests: no window, each a program whose exit code is how many checks failed. Run with ctest.
 if(REY_ENABLE_UNIT_TESTS)
+    add_executable(ReyFocusGroupTest test/focusGroupTest.cpp)
+    target_link_libraries(ReyFocusGroupTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyFocusGroupTest COMMAND ReyFocusGroupTest)
     message(STATUS "REY_ENABLE_UNIT_TESTS is ON. Building ReyEngine unit tests")
     enable_testing()
     # the maths types alone: proves ReyMath3D.h needs nothing of raylib

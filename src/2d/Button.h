@@ -28,6 +28,9 @@ namespace ReyEngine{
       void setIsToggle(bool isToggle) { _isToggle = isToggle;}
       [[nodiscard]] bool getIsToggleButton() const {return _isToggle;}
    protected:
+      void _on_focus_lost() override {
+         if (_drawState == DrawState::DOWN_PRESS) _drawState = _down ? DrawState::DOWN : DrawState::UP;
+      }
       DrawState _drawState = DrawState::UP;
       bool _down = false;
       Button(const std::string& text) {

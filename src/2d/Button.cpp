@@ -9,10 +9,13 @@ Handled Button::_unhandled_input(const InputEvent& event) {
       case InputEventKey::ID:{
          auto &kbEvent = event.toEvent<InputEventKey>();
          switch (kbEvent.key){
+            case InputInterface::KeyCode::KEY_SPACE:
             case InputInterface::KeyCode::KEY_ENTER:
             case InputInterface::KeyCode::KEY_KP_ENTER:
                if (kbEvent.isDown && !kbEvent.isRepeat && isFocused()){
-                  click();
+                  if (_isToggle) setDown(!_down);
+                  else click();
+                  return this;
                }
          }
       }break;
@@ -21,7 +24,7 @@ Handled Button::_unhandled_input(const InputEvent& event) {
          if (mbEvent.button == InputInterface::MouseButton::LEFT) {
             bool isInside = event.isMouse().value()->isInside();
             bool isPress = mbEvent.isDown && isInside;
-            bool isRelease = isFocused() && !mbEvent.isDown;
+            bool isRelease = isFocused() && _drawState == DrawState::DOWN_PRESS && !mbEvent.isDown;
             if (mbEvent.isDown && !isInside && isFocused()) {
                setFocused(false);
                //clear focus when clicking down outside the button
