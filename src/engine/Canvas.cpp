@@ -284,6 +284,9 @@ Handled Canvas::_processInput(const InputEvent& event) {
          scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size, getCameraTransform());
       }
       handled = modal->_processInput(event);
+      // A modal can delegate hover to its children. Empty space leaves no row hovered.
+      if (!handled && modal->_handleAllModalInput && event.eventId == InputEventMouseHover::ID)
+         setHover(nullptr);
       if (modal->_handleAllModalInput || handled) return handled;
    }
 

@@ -109,17 +109,22 @@ void Button::_render2D() const {
    auto rect = getSizeRect();
    const auto& look = theme->button;
    const bool selected = isFocused() && getIsEnabled();
-   const bool active = selected || (isHovered() && getIsEnabled());
+   const bool hovered = isHovered() && getIsEnabled();
    const float step = look.hoverSeconds > 0 ? getFrameDelta() / look.hoverSeconds : 1.f;
-   _hover = std::clamp(_hover + (active ? step : -step), 0.f, 1.f);
+   _hover = std::clamp(_hover + (hovered ? step : -step), 0.f, 1.f);
    if (look.flat) {
       if (selected || _down || _drawState == DrawState::DOWN_PRESS) {
          textColor = palette.onAccent;
-         drawRectangle(rect, _drawState == DrawState::DOWN_PRESS ? palette.accentHover : palette.accent);
+         drawRectangle(rect, _drawState == DrawState::DOWN_PRESS || hovered ? palette.accentHover : palette.accent);
       } else if (_hover > 0) {
          auto tint = palette.controlHover;
          tint.a = (unsigned char)(tint.a * _hover);
          drawRectangle(rect, tint);
+         if (look.indicator) {
+            const float height = rect.height * _hover;
+            drawRectangle(Rect<float>(0,(rect.height-height)/2,4,height), palette.accent);
+            if (hovered) textColor = palette.accentHover;
+         }
       }
    } else {
       theme->drawBox(rect, fill, border);
@@ -133,6 +138,8 @@ void Button::_render2D() const {
    float x = (rect.width - width) / 2;
    if (look.alignment == Style::ButtonLook::Align::LEFT) x = theme->metrics.padX;
    if (look.alignment == Style::ButtonLook::Align::RIGHT) x = rect.width - theme->metrics.padX - width;
+   if (look.flat && look.indicator && look.alignment == Style::ButtonLook::Align::LEFT)
+      x += std::min(8.f, std::max(0.f, rect.width - x - width)) * _hover;
    if (_icon) {
       const float ix = look.trailingIcon ? x + width - look.iconSize : x;
       _icon({ix, (rect.height-look.iconSize)/2, look.iconSize, look.iconSize}, textColor);
