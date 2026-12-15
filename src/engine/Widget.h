@@ -48,6 +48,10 @@ namespace ReyEngine {
       [[nodiscard]] std::optional<Canvas*> getInputCanvas() override {return getCanvas();}
       Theme& getTheme(){return *theme;}
       const Theme& getTheme() const {return *theme;}
+      void setThemeRecursive(const std::shared_ptr<Theme>& replacement){
+         setTheme(replacement);
+         for (auto child : getChildrenAs<Widget>()) child->setThemeRecursive(replacement);
+      }
       auto& getThemePtr() {return theme;}
       const auto& getThemePtr() const {return theme;}
       void setTheme(const std::shared_ptr<Theme>& newTheme){theme = newTheme;}

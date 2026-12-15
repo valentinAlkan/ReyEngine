@@ -107,9 +107,40 @@ void Button::_render2D() const {
       border = palette.borderStrong;
    }
    auto rect = getSizeRect();
-   theme->drawBox(rect, fill, border);
-   if (isFocused()) theme->drawFocusRing(rect);
-   drawTextCentered(text, rect.center(), *theme->font, textColor, theme->font->size, theme->font->spacing);
+   const auto& look = theme->button;
+   const bool selected = isFocused() && getIsEnabled();
+   const bool active = selected || (isHovered() && getIsEnabled());
+   const float step = look.hoverSeconds > 0 ? getFrameDelta() / look.hoverSeconds : 1.f;
+   _hover = std::clamp(_hover + (active ? step : -step), 0.f, 1.f);
+   if (look.flat) {
+      if (selected || _down || _drawState == DrawState::DOWN_PRESS) {
+         textColor = palette.onAccent;
+         drawRectangle(rect, _drawState == DrawState::DOWN_PRESS ? palette.accentHover : palette.accent);
+      } else if (_hover > 0) {
+         auto tint = palette.controlHover;
+         tint.a = (unsigned char)(tint.a * _hover);
+         drawRectangle(rect, tint);
+      }
+   } else {
+      theme->drawBox(rect, fill, border);
+      if (selected) theme->drawFocusRing(rect);
+   }
+   if (selected && look.indicator) drawRectangle(Rect<float>(0,0,4,rect.height), palette.onAccent);
+   const auto& font = *theme->font;
+   const auto size = font.measure(text);
+   const float iconWidth = _icon ? look.iconSize + (text.empty() ? 0 : look.iconGap) : 0;
+   const float width = iconWidth + size.x;
+   float x = (rect.width - width) / 2;
+   if (look.alignment == Style::ButtonLook::Align::LEFT) x = theme->metrics.padX;
+   if (look.alignment == Style::ButtonLook::Align::RIGHT) x = rect.width - theme->metrics.padX - width;
+   if (_icon) {
+      const float ix = look.trailingIcon ? x + width - look.iconSize : x;
+      _icon({ix, (rect.height-look.iconSize)/2, look.iconSize, look.iconSize}, textColor);
+      if (!look.trailingIcon) x += iconWidth;
+   }
+   const float y = (rect.height - size.y) / 2;
+   if (theme->textShadow && !selected) drawText(text, {x+1,y+1}, font, ColorRGBA(0,0,0,160), font.size, font.spacing);
+   drawText(text, {x,y}, font, textColor, font.size, font.spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

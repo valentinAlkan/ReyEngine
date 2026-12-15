@@ -77,6 +77,22 @@ namespace ReyEngine {
 
       /////////////////////////////////////////////////////////////////////////////////////////
       // How trees draw their rows' arrows (open: pointing down; shut: pointing right), and their indent
+      struct ButtonLook {
+         enum class Align {LEFT, CENTER, RIGHT};
+         Align alignment = Align::CENTER;
+         bool flat = false, indicator = false, trailingIcon = false;
+         float iconSize = 20, iconGap = 10, hoverSeconds = 0;
+      };
+
+      struct SliderLook {
+         enum class Appearance {SCROLLBAR, SLIDER, PROGRESS, SEGMENTED};
+         Appearance appearance = Appearance::SCROLLBAR;
+         bool reverse = false;
+         float trackThickness = 5, grabberSize = 12, segmentSpacing = 3;
+         int segments = 10;
+         std::optional<bool> showGrabber, showNudgeButtons, showFill;
+      };
+
       struct TreeLook {
          enum class Arrow {CHEVRON, TRIANGLE};
          Arrow arrow = Arrow::CHEVRON;
@@ -158,6 +174,10 @@ namespace ReyEngine {
       Style::Palette palette;
       Style::Metrics metrics;
       Style::TreeLook tree;
+      Style::ButtonLook button;
+      Style::SliderLook slider;
+      std::shared_ptr<ReyEngineFont> heading, caption, monospace;
+      bool textShadow = false;
       std::shared_ptr<ReyEngine::ReyEngineFont> font;
       float layoutMargin = 2; //only used by layouts - adds space BETWEEN all children
       Style::Margins<float> widgetPadding; //only used for anchoring - adds pixel buffer around our edges - this is usually the one you want
@@ -171,6 +191,8 @@ namespace ReyEngine {
       std::shared_ptr<Theme> copy(const std::string& newThemeName){
          auto newTheme = std::shared_ptr<Theme>(new Theme(*this));
          newTheme->name = newThemeName;
+         for (auto* role : {&newTheme->font, &newTheme->heading, &newTheme->caption, &newTheme->monospace})
+            if (*role) *role = std::make_shared<ReyEngineFont>(**role);
          return newTheme;
       }
 

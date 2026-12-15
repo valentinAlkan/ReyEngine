@@ -18,6 +18,8 @@ namespace ReyEngine{
       };
 
    public:
+      using Icon = std::function<void(Rect<float>, ColorRGBA)>;
+      void setIcon(Icon icon){_icon = std::move(icon);}
       void click(); // a down followed by an up.
       [[nodiscard]] std::string getText() const {return text;}
       void setText(const std::string& newText){
@@ -31,6 +33,8 @@ namespace ReyEngine{
       void _on_focus_lost() override {
          if (_drawState == DrawState::DOWN_PRESS) _drawState = _down ? DrawState::DOWN : DrawState::UP;
       }
+      Icon _icon;
+      mutable float _hover = 0;
       DrawState _drawState = DrawState::UP;
       bool _down = false;
       Button(const std::string& text) {
