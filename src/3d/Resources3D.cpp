@@ -152,6 +152,21 @@ ReyMaterial::~ReyMaterial() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void ReyMaterial::setTiledTexture(const std::shared_ptr<ReyTexture>& texture) {
+   setTexture(texture);
+   if (!texture || !*texture) return;
+   auto& map = _material.maps[MATERIAL_MAP_DIFFUSE].texture;
+   GenTextureMipmaps(&map);
+   SetTextureWrap(map, TEXTURE_WRAP_REPEAT);
+   SetTextureFilter(map, TEXTURE_FILTER_TRILINEAR);
+   SetTextureFilter(map, TEXTURE_FILTER_ANISOTROPIC_8X);
+}
+
+void ReyMaterial::setFinish(float strength, float roughness) {
+   auto channel = [](float v){return (unsigned char)(std::clamp(v, 0.f, 1.f) * 255 + 0.5f);};
+   _material.maps[MATERIAL_MAP_SPECULAR].color = {channel(strength), channel(roughness), 0, 255};
+}
+
 void ReyMaterial::setTexture(const std::shared_ptr<ReyTexture>& texture) {
    _texture = texture;
    _material.maps[MATERIAL_MAP_DIFFUSE].texture = texture ? texture->getTexture() : Texture2D{rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};

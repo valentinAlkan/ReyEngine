@@ -47,6 +47,14 @@ namespace ReyEngine {
       [[nodiscard]] std::optional<Hit3D> pick(const Ray3D& sceneRay) const;
 
       // lighting comes from Light3D nodes in the scene (at most MAX_LIGHTS are used). With none, everything is drawn unlit.
+      // Optional outdoor lighting. Shadow distances are half-widths in world units, zero disables them.
+      struct Environment {
+         ColorRGBA ground{0,0,0,255}, haze{0,0,0,255};
+         bool hemispheric = false;
+         float fogDensity = 0, nearShadow = 0, farShadow = 0;
+         int resolution = 2048;
+      };
+      void setEnvironment(const Environment& environment){_environment = environment;}
       void setAmbientLight(const ColorRGBA& color){_ambient = color;}
       const ColorRGBA& getAmbientLight() const {return _ambient;}
 
@@ -114,6 +122,11 @@ namespace ReyEngine {
       static inline Canvas3D* _borrowing = nullptr; //the canvas drawing a borrowed scene just now, if one is
 
       // GPU resources, created lazily on first render since they need a GL context
+      struct DepthMaps;
+      std::shared_ptr<DepthMaps> _depthMaps;
+      Environment _environment;
+      void renderDepth(RenderContext3D&, Internal::Drawable3D*);
+      void prepareEnvironment(Canvas3D& scene, const std::vector<const Light3D*>& lights);
       bool _gpuLoaded = false;
       std::shared_ptr<ReyShader> _lightShader;
       std::shared_ptr<ReyShader> _skinnedLightShader, _skinnedFlatShader; //for skinned meshes, lit and not
