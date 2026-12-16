@@ -34,6 +34,19 @@ std::expected<std::shared_ptr<Sound>, std::string> Sound::load(const std::filesy
    return std::shared_ptr<Sound>(new Sound(std::move(v)));
 }
 
+/////////////////////////////////////////////////////////////////////////////////////////
+std::shared_ptr<Sound> Sound::fromPcm16(const int16_t* samples, size_t frames, unsigned sampleRate, unsigned channels, size_t voices) {
+   auto v = std::make_unique<Voices>();
+   v->seconds = sampleRate > 0 ? (float)frames / (float)sampleRate : 0;
+   if (IsAudioDeviceReady() && samples && frames > 0 && sampleRate > 0 && channels > 0) {
+      Wave wave{static_cast<unsigned>(frames), sampleRate, 16, channels, const_cast<int16_t*>(samples)};
+      v->source = LoadSoundFromWave(wave);
+      for (size_t i = 1; i < std::max<size_t>(voices, 1); i++) v->aliases.push_back(LoadSoundAlias(v->source));
+   }
+   v->started.assign(v->count(), 0);
+   return std::shared_ptr<Sound>(new Sound(std::move(v)));
+}
+
 Sound::Sound(std::unique_ptr<Voices> voices): _voices(std::move(voices)) {}
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -61,6 +74,25 @@ bool Sound::play(float volume, float pitch, float pan) {
    PlaySound(s);
    _voices->started[pick] = ++_voices->plays;
    return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Sound::setVolume(float volume) {
+   if (!IsAudioDeviceReady() || !IsSoundValid(_voices->source)) return;
+   const float clamped = std::clamp(volume, 0.f, 1.f);
+   for (size_t i = 0; i < _voices->count(); i++) SetSoundVolume(_voices->voice(i), clamped);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Sound::loop(float volume) {
+   if (!IsAudioDeviceReady() || !IsSoundValid(_voices->source)) return;
+   const float clamped = std::clamp(volume, 0.f, 1.f);
+   ::Sound& s = _voices->voice(0);
+   SetSoundVolume(s, clamped);
+   if (clamped > 0 && !IsSoundPlaying(s)) {
+      PlaySound(s);
+      _voices->started[0] = ++_voices->plays;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -32,6 +32,15 @@ int main(){
          CHECK(!audioReady() && !(*sound)->play(1, 1, 0) && (*sound)->playing() == 0);
       }
    }
+   {
+      int16_t samples[4000]{};
+      auto pcm = Sound::fromPcm16(samples, 4000, 8000, 1, 1);
+      CHECK(pcm != nullptr);
+      CHECK(UnitTest::near(pcm->seconds(), 0.5, 1e-3));
+      pcm->setVolume(0.5f);
+      pcm->loop(0.5f);
+      CHECK(pcm->playing() == 0);
+   }
    CHECK(!Sound::load(file.parent_path() / "no_such_sound.wav").has_value());
    std::filesystem::remove(file);
    return UnitTest::result();
