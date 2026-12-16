@@ -63,6 +63,8 @@ namespace ReyEngine {
       [[nodiscard]] MenuDir getMenuDir() const {return _menuDir;}
       void clear() {
          fields.clear();
+         currentIndex.reset();
+         _highlight = 0;
          _selectionMenuRect = Rect<float>(getSelectionMenuPos(), {getWidth(), 5});
          _selectionMenuItemRects.clear();
       }
@@ -127,7 +129,7 @@ namespace ReyEngine {
          const auto& metrics = theme->metrics;
          //draw the background
          theme->drawBox(getSizeRect(), getIsEnabled() ? palette.field : palette.disabledFill, palette.border);
-         if (_isOpen) theme->drawFocusRing(getSizeRect());
+         if (_isOpen || isFocused()) theme->drawFocusRing(getSizeRect());
          else if (isHovered()) theme->drawOutline(getSizeRect(), palette.borderStrong);
 
          //draw the drop arrow: a chevron in the handle
@@ -178,7 +180,10 @@ namespace ReyEngine {
          };
 
          auto openMenu = [this]() {
+            setFocused(true);
             setModal(true);
+            _highlight = currentIndex.value_or(0) < fields.size() ? currentIndex.value_or(0) : 0;
+            for (size_t i = 0; i < fields.size(); ++i) fields[i]->highlighted = i == _highlight;
             //build the menu rect
             _selectionMenuRect = Rect<float>(getSelectionMenuPos(), {getWidth(), theme->metrics.rowHeight * fields.size()});
             //build the item rects
@@ -191,6 +196,33 @@ namespace ReyEngine {
             }
          };
 
+         if (!getIsEnabled()) return nullptr;
+         if (auto key = event.isEvent<InputEventKey>(); key && key.value()->isDown && (isFocused() || _isOpen)) {
+            using Key = InputInterface::KeyCode;
+            const auto code = key.value()->key;
+            if (_isOpen && code == Key::KEY_ESCAPE) {closeMenu(); return this;}
+            if (fields.empty()) return nullptr;
+            if (_highlight >= fields.size()) _highlight = 0;
+            if (code == Key::KEY_ENTER || code == Key::KEY_SPACE || code == Key::KEY_KP_ENTER) {
+               if (!key.value()->isRepeat) {
+                  if (!_isOpen) {
+                     _isOpen = true;
+                     openMenu();
+                     publish<EventComboBoxMenuOpened>(EventComboBoxMenuOpened(this));
+                  } else {
+                     currentIndex = _highlight;
+                     publish<EventComboBoxItemSelected>(EventComboBoxItemSelected(this, _highlight, fields[_highlight].get()));
+                     closeMenu();
+                  }
+               }
+               return this;
+            }
+            if (_isOpen && (code == Key::KEY_DOWN || code == Key::KEY_UP)) {
+               _highlight = (_highlight + (code == Key::KEY_DOWN ? 1 : fields.size()-1)) % fields.size();
+               for (size_t i = 0; i < fields.size(); ++i) fields[i]->highlighted = i == _highlight;
+               return this;
+            }
+         }
          if (auto isMouse = event.isMouse()) {
             auto& mouse = isMouse.value();
             //only accept inputs that are inside the main rect unless we are modal
@@ -203,6 +235,7 @@ namespace ReyEngine {
                         //highlight the field
                         auto indexAt = getIndexAt(mouse->getLocalPos());
                         if (indexAt) {
+                           _highlight = *indexAt;
                            for (unsigned int i = 0; i < fields.size(); i++) {
                               auto& field = fields.at(i);
                               field->highlighted = indexAt.value() == i;
@@ -278,6 +311,7 @@ namespace ReyEngine {
 
    private:
       float fieldSelectionRectHeight{};
+      size_t _highlight = 0;
       bool _isOpen = false;
       Rect<int> _selectionMenuRect;
       std::vector<Rect<float>> _selectionMenuItemRects;
