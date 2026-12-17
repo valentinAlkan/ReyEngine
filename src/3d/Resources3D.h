@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <vector>
 #include "ReyEngine3D.h"
@@ -88,6 +89,11 @@ namespace ReyEngine {
       float _polygonOffsetFactor = 0.f;
       float _polygonOffsetUnits = 0.f;
    };
+
+   /// A texture drawn once with the engine's 2D draw calls (drawRectangle, drawText, ...), in pixels from its top left,
+   /// y down, then kept: a sign's face, a label. Mipmapped, filtered for viewing at a slant (trilinear, 8x anisotropic)
+   /// and clamped at its edges; texture v = 0 is its top. Null if it couldn't be made. Main thread only (it draws on the GPU).
+   [[nodiscard]] std::shared_ptr<ReyTexture> bakeTexture(const Size<int>& size, const ColorRGBA& background, const std::function<void()>& draw);
 
    /// Owns a raylib Model (its meshes and materials) loaded from disk.
    class ReyModel {

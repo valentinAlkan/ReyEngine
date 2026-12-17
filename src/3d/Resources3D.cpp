@@ -183,6 +183,29 @@ void ReyMaterial::setShader(const std::shared_ptr<ReyShader>& shader) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+std::shared_ptr<ReyTexture> ReyEngine::bakeTexture(const Size<int>& size, const ColorRGBA& background, const std::function<void()>& draw) {
+   if (size.x <= 0 || size.y <= 0) return {};
+   RenderTexture2D target = LoadRenderTexture(size.x, size.y);
+   if (target.id == 0) return {};
+   BeginTextureMode(target);
+   ClearBackground(background);
+   draw();
+   EndTextureMode();
+   Image image = LoadImageFromTexture(target.texture);
+   UnloadRenderTexture(target);
+   if (!image.data) return {};
+   ImageFlipVertical(&image); //(a render texture's row 0 is its bottom)
+   Texture2D texture = LoadTextureFromImage(image);
+   UnloadImage(image);
+   if (texture.id == 0) return {};
+   GenTextureMipmaps(&texture);
+   SetTextureWrap(texture, TEXTURE_WRAP_CLAMP);
+   SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+   SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_8X); //(only sets the anisotropy: trilinear stays)
+   return make_shared<ReyTexture>(texture);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
 ReyModel::ReyModel(const FileSystem::File& file) {
