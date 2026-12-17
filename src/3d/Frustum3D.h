@@ -6,27 +6,68 @@
 #include "ReyMath3D.h"
 
 namespace ReyEngine {
+   /// Rebuild the depth entries of a raylib perspective or orthographic projection matrix for the given clip planes,
+   /// optionally using Reversed-Z in [0, 1] clip depth (near -> 1, far -> 0; farPlane <= 0 selects an infinite far plane
+   /// for perspective Reversed-Z).
+   [[nodiscard]] inline Matrix projectionWithClipPlanes(const Matrix& projection, float nearPlane, float farPlane, bool reversedZ) {
+      Matrix out = projection;
+      if (nearPlane <= 0) return out;
+      if (projection.m11 == -1.f && projection.m15 == 0.f) {
+         if (reversedZ) {
+            if (farPlane > nearPlane) {
+               const float invRange = 1.f / (farPlane - nearPlane);
+               out.m10 = nearPlane * invRange;
+               out.m14 = nearPlane * farPlane * invRange;
+            } else {
+               out.m10 = 0.f;
+               out.m14 = nearPlane;
+            }
+         } else if (farPlane > nearPlane) {
+            const float invRange = 1.f / (farPlane - nearPlane);
+            out.m10 = -(farPlane + nearPlane) * invRange;
+            out.m14 = -(2.f * farPlane * nearPlane) * invRange;
+         }
+      } else if (projection.m11 == 0.f && projection.m15 == 1.f && farPlane > nearPlane) {
+         const float invRange = 1.f / (farPlane - nearPlane);
+         if (reversedZ) {
+            out.m10 = invRange;
+            out.m14 = farPlane * invRange;
+         } else {
+            out.m10 = -2.f * invRange;
+            out.m14 = -(farPlane + nearPlane) * invRange;
+         }
+      }
+      return out;
+   }
+
    /// What a camera sees: the six planes bounding it (left, right, bottom, top, near, far), facing in, made from the
    /// matrix taking the scene into clip space: the view times the projection, as raylib composes them
    /// (MatrixMultiply(view, projection)); taken from rlgl's own matrices it's exactly what's drawn with. Its tests are
    /// cautious: what they call outside is outside, but something near a corner, outside, can be called in.
    class Frustum3D {
    public:
-      explicit Frustum3D(const Matrix& sceneToClip) {
+      /// zeroToOne: true when clip depth spans [0, 1] (glClipControl GL_ZERO_TO_ONE / Reversed-Z), false for OpenGL's
+      /// default [-1, 1].
+      explicit Frustum3D(const Matrix& sceneToClip, bool zeroToOne = false) {
          const Matrix& m = sceneToClip;
          // the rows of the matrix as applied to a column vector (raylib's mN run down the columns)
          const std::array<float, 4> row0{m.m0, m.m4, m.m8, m.m12}, row1{m.m1, m.m5, m.m9, m.m13};
          const std::array<float, 4> row2{m.m2, m.m6, m.m10, m.m14}, row3{m.m3, m.m7, m.m11, m.m15};
-         auto plane = [&](const std::array<float, 4>& r, float sign) {
-            Plane p{row3[0] + sign * r[0], row3[1] + sign * r[1], row3[2] + sign * r[2], row3[3] + sign * r[3]};
+         auto normalizePlane = [](Plane p) {
             const float length = std::sqrt(p.a * p.a + p.b * p.b + p.c * p.c);
             if (length > 0) {p.a /= length; p.b /= length; p.c /= length; p.d /= length;}
             return p;
          };
-         _planes = {plane(row0, 1), plane(row0, -1), plane(row1, 1), plane(row1, -1), plane(row2, 1), plane(row2, -1)};
+         auto plane = [&](const std::array<float, 4>& r, float sign) {
+            return normalizePlane({row3[0] + sign * r[0], row3[1] + sign * r[1], row3[2] + sign * r[2], row3[3] + sign * r[3]});
+         };
+         const Plane zMin = zeroToOne
+            ? normalizePlane({row2[0], row2[1], row2[2], row2[3]})
+            : plane(row2, 1);
+         _planes = {plane(row0, 1), plane(row0, -1), plane(row1, 1), plane(row1, -1), zMin, plane(row2, -1)};
       }
-      [[nodiscard]] static Frustum3D fromCamera(const Matrix& view, const Matrix& projection) {
-         return Frustum3D(MatrixMultiply(view, projection));
+      [[nodiscard]] static Frustum3D fromCamera(const Matrix& view, const Matrix& projection, bool zeroToOne = false) {
+         return Frustum3D(MatrixMultiply(view, projection), zeroToOne);
       }
       /// whether any of a box, in a node's local space, can be seen, toScene taking that space into the scene's
       [[nodiscard]] bool mayShow(const Box<float>& local, const Matrix& toScene) const {

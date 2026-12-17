@@ -2547,6 +2547,10 @@ namespace ReyEngine {
       // a replay being played back sets the frame time each frame (see Replay)
       inline bool frameDeltaOverridden = false;
       inline float frameDeltaOverride = 0;
+      /// Whether the active GL context exposes glClipControl (GL 4.5 / ARB_clip_control) for 32F Reversed-Z depth.
+      [[nodiscard]] bool supportsReversedZ();
+      /// Switch clip depth between [0, 1] (zeroToOne) and OpenGL's default [-1, 1]; no-op when unsupported.
+      void setClipControlZeroToOne(bool zeroToOne);
    }
    inline float getFrameDelta() {return Internal::frameDeltaOverridden ? Internal::frameDeltaOverride : GetFrameTime();}
    namespace Internal {

@@ -20,12 +20,17 @@ namespace {
       float range(float lo, float hi){return lo + (hi - lo) * next();}
    };
    /// whether a point in the scene lands inside clip space
-   bool projectsInside(const Matrix& clip, const Vector3& p) {
+   bool projectsInside(const Matrix& clip, const Vector3& p, bool zeroToOne = false) {
       const float x = clip.m0 * p.x + clip.m4 * p.y + clip.m8 * p.z + clip.m12;
       const float y = clip.m1 * p.x + clip.m5 * p.y + clip.m9 * p.z + clip.m13;
       const float z = clip.m2 * p.x + clip.m6 * p.y + clip.m10 * p.z + clip.m14;
       const float w = clip.m3 * p.x + clip.m7 * p.y + clip.m11 * p.z + clip.m15;
-      return w > 0 && std::abs(x) <= w && std::abs(y) <= w && std::abs(z) <= w;
+      return w > 0 && std::abs(x) <= w && std::abs(y) <= w && (zeroToOne ? (z >= 0 && z <= w) : std::abs(z) <= w);
+   }
+   float projectedDepth(const Matrix& proj, float eyeZ) {
+      const float z = proj.m10 * eyeZ + proj.m14;
+      const float w = proj.m11 * eyeZ + proj.m15;
+      return z / w;
    }
 }
 
@@ -94,6 +99,62 @@ int main(int argc, char** argv){
       std::printf("boxes all over: %d may show, %d culled, %d culled that show\n", shown, culled, wrong);
       CHECK(wrong == 0);
       CHECK(culled > 1000 && shown > 500); //(the test reaches both)
+   }
+   {  // Reversed-Z projections ([0, 1] clip depth: near -> 1, far -> 0) and frustum culling
+      const Matrix revFinite = projectionWithClipPlanes(projection, 0.2f, 1000.f, true);
+      CHECK(UnitTest::near(projectedDepth(revFinite, -0.2f), 1.f, 1e-6));
+      CHECK(UnitTest::near(projectedDepth(revFinite, -1000.f), 0.f, 1e-6));
+      CHECK(projectedDepth(revFinite, -10.f) > projectedDepth(revFinite, -50.f));
+      CHECK(projectedDepth(revFinite, -50.f) > 0.f);
+      // inverse projection round-trips eye-space Z (used by screen-space AO)
+      const Matrix invRev = MatrixInvert(revFinite);
+      for (float d : {0.5f, 5.f, 45.f, 200.f}) {
+         const float ndcZ = projectedDepth(revFinite, -d);
+         const float z = invRev.m10 * ndcZ + invRev.m14;
+         const float w = invRev.m11 * ndcZ + invRev.m15;
+         CHECK(UnitTest::near(z / w, -d, 1e-4));
+      }
+      // infinite far Reversed-Z
+      const Matrix revInf = projectionWithClipPlanes(projection, 0.2f, 0.f, true);
+      CHECK(UnitTest::near(projectedDepth(revInf, -0.2f), 1.f, 1e-6));
+      CHECK(UnitTest::near(projectedDepth(revInf, -10000.f), 0.2f / 10000.f, 1e-7));
+      // orthographic Reversed-Z
+      const Matrix ortho = MatrixOrtho(-10, 10, -10, 10, 0.1, 100);
+      const Matrix revOrtho = projectionWithClipPlanes(ortho, 0.5f, 50.f, true);
+      CHECK(UnitTest::near(projectedDepth(revOrtho, -0.5f), 1.f, 1e-6));
+      CHECK(UnitTest::near(projectedDepth(revOrtho, -50.f), 0.f, 1e-6));
+
+      // finite Reversed-Z frustum matches [0, w] clip volume
+      const Frustum3D revFrustum = Frustum3D::fromCamera(view, revFinite, true);
+      const Matrix revClip = MatrixMultiply(view, revFinite);
+      CHECK(revFrustum.mayShow(unit, MatrixTranslate(0, 0, -10)));
+      CHECK(!revFrustum.mayShow(unit, MatrixTranslate(0, 0, 10)));
+      CHECK(!revFrustum.mayShow(unit, MatrixTranslate(0, 0, -1002)));
+      CHECK(revFrustum.mayShow(unit, MatrixTranslate(0, 0, -999)));
+      // infinite Reversed-Z frustum never culls by far plane, still culls behind near
+      const Frustum3D infFrustum = Frustum3D::fromCamera(view, revInf, true);
+      CHECK(infFrustum.mayShow(unit, MatrixTranslate(0, 0, -50000)));
+      CHECK(!infFrustum.mayShow(unit, MatrixTranslate(0, 0, 10)));
+
+      Numbers n{54321};
+      int shown = 0, culled = 0, wrong = 0;
+      for (int k = 0; k < 4000; k++) {
+         const Vec3<float> size(n.range(0.05f, 8), n.range(0.05f, 8), n.range(0.05f, 8));
+         const Box<float> box = Box<float>::fromCenter({n.range(-2, 2), n.range(-2, 2), n.range(-2, 2)}, Size3<float>(size));
+         Matrix t = MatrixScale(n.range(0.3f, 3), n.range(0.3f, 3), n.range(0.3f, 3));
+         t = MatrixMultiply(t, MatrixRotate({n.range(-1, 1), n.range(-1, 1), n.range(0.1f, 1)}, n.range(0, 6.3f)));
+         t = MatrixMultiply(t, MatrixTranslate(n.range(-60, 60), n.range(-40, 40), n.range(-80, 30)));
+         bool anyInside = false;
+         for (int i = 0; i <= 4 && !anyInside; i++) for (int j = 0; j <= 4 && !anyInside; j++) for (int l = 0; l <= 4 && !anyInside; l++) {
+            const Vector3 local{box.x + box.width * i / 4, box.y + box.height * j / 4, box.z + box.depth * l / 4};
+            anyInside = projectsInside(revClip, Vector3Transform(local, t), true);
+         }
+         const bool may = revFrustum.mayShow(box, t);
+         if (anyInside && !may) wrong++;
+         if (may) shown++; else culled++;
+      }
+      CHECK(wrong == 0);
+      CHECK(culled > 1000 && shown > 500);
    }
 
    // a skinned model posed every which way: every vertex, skinned, in its pose's box

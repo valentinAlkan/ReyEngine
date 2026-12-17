@@ -74,11 +74,19 @@ namespace ReyEngine {
       //null restores raylib's default shader
       void setShader(const std::shared_ptr<ReyShader>& shader);
       [[nodiscard]] const std::shared_ptr<ReyShader>& getShader() const {return _shader;}
+      /// Depth bias for decals and thin overlays (standard OpenGL sign: negative pulls toward the camera;
+      /// automatically negated under Reversed-Z). Zero disables polygon offset.
+      void setPolygonOffset(float factor, float units){_polygonOffsetFactor = factor; _polygonOffsetUnits = units;}
+      [[nodiscard]] float getPolygonOffsetFactor() const {return _polygonOffsetFactor;}
+      [[nodiscard]] float getPolygonOffsetUnits() const {return _polygonOffsetUnits;}
+      [[nodiscard]] bool hasPolygonOffset() const {return _polygonOffsetFactor != 0.f || _polygonOffsetUnits != 0.f;}
       [[nodiscard]] const Material& getMaterial() const {return _material;}
    private:
       Material _material = {};
       std::shared_ptr<ReyShader> _shader;
       std::shared_ptr<ReyTexture> _texture;
+      float _polygonOffsetFactor = 0.f;
+      float _polygonOffsetUnits = 0.f;
    };
 
    /// Owns a raylib Model (its meshes and materials) loaded from disk.

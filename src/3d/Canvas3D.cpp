@@ -12,26 +12,31 @@ using namespace ReyEngine;
 
 namespace {
    // Blinn-Phong lighting with directional and point lights, over the material's colour, its texture and the vertex colours.
-   // Assumes GL 3.3 (raylib desktop default).
+   // Assumes GL 3.3 (raylib desktop default). Computes clip position relative to viewPos before view rotation and
+   // projection to avoid float cancellation far from the world origin.
    constexpr char LIGHT_VS[] = R"(
 #version 330
 in vec3 vertexPosition;
 in vec3 vertexNormal;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
-uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 matNormal;
+uniform mat4 matView;
+uniform mat4 matProjection;
+uniform vec3 viewPos;
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec2 fragTexCoord;
 out vec4 fragColor;
 void main() {
-    fragPosition = vec3(matModel * vec4(vertexPosition, 1.0));
+    vec4 worldPos = matModel * vec4(vertexPosition, 1.0);
+    fragPosition = worldPos.xyz;
     fragNormal = normalize(vec3(matNormal * vec4(vertexNormal, 0.0)));
     fragTexCoord = vertexTexCoord;
     fragColor = vertexColor;
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
+    vec3 eyeRelative = mat3(matView) * (worldPos.xyz - viewPos);
+    gl_Position = matProjection * vec4(eyeRelative, 1.0);
 }
 )";
 
@@ -55,6 +60,7 @@ uniform vec4 finish;
 uniform int sunIndex;
 uniform sampler2D cameraDepth;
 uniform mat4 aoView, aoProjection, aoInverseProjection;
+uniform vec2 aoDepthMap;
 uniform float aoRadius;
 uniform vec2 grade;
 
@@ -67,10 +73,9 @@ float ambientVisibility(vec3 n, float distanceToEye) {
     vec3 center = mat3(aoView) * (fragPosition - viewPos);
     vec3 normal = mat3(aoView) * n;
     vec4 clip = aoProjection * vec4(center, 1);
-    // Two 24-bit depth steps, converted to view-space metres by differentiating
-    // z/w with respect to window depth (NDC spans twice the window range).
+    // Two 24-bit depth steps under standard-Z; 32F Reversed-Z quantization is negligible within AO range.
     float dz = abs(aoInverseProjection[2].z - center.z * aoInverseProjection[2].w) * clip.w;
-    float bias = max(.012, dz * (4.0 / 16777216.0));
+    float bias = aoDepthMap.x < 1.5 ? .012 : max(.012, dz * (4.0 / 16777216.0));
     vec2 uv = .5 + .5 * clip.xy / clip.w;
     vec2 size = vec2(textureSize(cameraDepth, 0));
     vec2 radius = vec2(size.y / size.x, 1) * min(.13, .38 * aoRadius / clip.w);
@@ -80,7 +85,9 @@ float ambientVisibility(vec3 n, float distanceToEye) {
         axis = mat2(-.7374,.6755,-.6755,-.7374) * axis;
         vec2 tap = (floor((uv + axis * radius * (float(i)+1.0)/12.0) * size) + .5) / size;
         if (any(lessThan(tap,vec2(0))) || any(greaterThan(tap,vec2(1)))) continue;
-        vec4 other = aoInverseProjection * vec4(vec3(tap, texture(cameraDepth,tap).r)*2.0-1.0,1);
+        float rawDepth = texture(cameraDepth, tap).r;
+        if (aoDepthMap.x < 1.5 && rawDepth <= 0.0) continue;
+        vec4 other = aoInverseProjection * vec4(tap * 2.0 - 1.0, rawDepth * aoDepthMap.x + aoDepthMap.y, 1.0);
         vec3 delta = other.xyz / other.w - center;
         float d = length(delta);
         blocked += max(0.0, (dot(normal,delta) - bias) / max(.001,d) - .08)
@@ -170,9 +177,11 @@ in vec4 vertexColor;
 in vec4 vertexBoneIds;
 in vec4 vertexBoneWeights;
 uniform mat4 boneMatrices[MAX_BONES];
-uniform mat4 mvp;
 uniform mat4 matModel;
 uniform mat4 matNormal;
+uniform mat4 matView;
+uniform mat4 matProjection;
+uniform vec3 viewPos;
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec2 fragTexCoord;
@@ -184,19 +193,91 @@ void main() {
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
     vec4 position = skin * vec4(vertexPosition, 1.0);
     vec3 normal = mat3(skin) * vertexNormal;
-    fragPosition = vec3(matModel * position);
+    vec4 worldPos = matModel * position;
+    fragPosition = worldPos.xyz;
     fragNormal = normalize(vec3(matNormal * vec4(normal, 0.0)));
     fragTexCoord = vertexTexCoord;
     fragColor = vertexColor;
-    gl_Position = mvp * position;
+    vec3 eyeRelative = mat3(matView) * (worldPos.xyz - viewPos);
+    gl_Position = matProjection * vec4(eyeRelative, 1.0);
+}
+)";
+
+   // Unlit skinned pass (used when a scene has no lights, so viewPos is not uploaded).
+   constexpr char SKINNED_FLAT_VS[] = R"(
+#version 330
+#define MAX_BONES 128
+in vec3 vertexPosition;
+in vec2 vertexTexCoord;
+in vec4 vertexColor;
+in vec4 vertexBoneIds;
+in vec4 vertexBoneWeights;
+uniform mat4 boneMatrices[MAX_BONES];
+uniform mat4 mvp;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+void main() {
+    mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
+              + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
+              + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
+              + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    gl_Position = mvp * (skin * vec4(vertexPosition, 1.0));
+}
+)";
+
+   // Depth-only vertex shaders for shadow maps (cameraRelative == 0, preserving snapped ortho mvp) and camera AO depth.
+   constexpr char DEPTH_VS[] = R"(
+#version 330
+in vec3 vertexPosition;
+uniform mat4 mvp;
+uniform mat4 matModel;
+uniform mat4 matView;
+uniform mat4 matProjection;
+uniform vec3 viewPos;
+uniform int cameraRelative;
+void main() {
+    if (cameraRelative != 0) {
+        vec4 worldPos = matModel * vec4(vertexPosition, 1.0);
+        gl_Position = matProjection * vec4(mat3(matView) * (worldPos.xyz - viewPos), 1.0);
+    } else {
+        gl_Position = mvp * vec4(vertexPosition, 1.0);
+    }
+}
+)";
+
+   constexpr char SKINNED_DEPTH_VS[] = R"(
+#version 330
+#define MAX_BONES 128
+in vec3 vertexPosition;
+in vec4 vertexBoneIds;
+in vec4 vertexBoneWeights;
+uniform mat4 boneMatrices[MAX_BONES];
+uniform mat4 mvp;
+uniform mat4 matModel;
+uniform mat4 matView;
+uniform mat4 matProjection;
+uniform vec3 viewPos;
+uniform int cameraRelative;
+void main() {
+    mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
+              + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
+              + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
+              + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
+    vec4 position = skin * vec4(vertexPosition, 1.0);
+    if (cameraRelative != 0) {
+        vec4 worldPos = matModel * position;
+        gl_Position = matProjection * vec4(mat3(matView) * (worldPos.xyz - viewPos), 1.0);
+    } else {
+        gl_Position = mvp * position;
+    }
 }
 )";
 
    // unlit, as raylib's default shader: for skinned meshes when there are no lights
    constexpr char FLAT_FS[] = R"(
 #version 330
-in vec3 fragPosition;
-in vec3 fragNormal;
 in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
@@ -207,6 +288,28 @@ void main() {
 }
 )";
 
+   /// RAII guard for Reversed-Z GL state (clip control, depth func, clear depth).
+   struct DepthStateScope {
+      explicit DepthStateScope(bool reversedZ) : _reversedZ(reversedZ) {
+         if (!_reversedZ) return;
+         rlDrawRenderBatchActive();
+         Internal::setClipControlZeroToOne(true);
+         glDepthFunc(GL_GEQUAL);
+         glClearDepth(0.0);
+      }
+      ~DepthStateScope() {
+         if (!_reversedZ) return;
+         rlDrawRenderBatchActive();
+         Internal::setClipControlZeroToOne(false);
+         glDepthFunc(GL_LEQUAL);
+         glClearDepth(1.0);
+      }
+      DepthStateScope(const DepthStateScope&) = delete;
+      DepthStateScope& operator=(const DepthStateScope&) = delete;
+   private:
+      bool _reversedZ;
+   };
+
    Vec3<float> colorToVec3(const ColorRGBA& c, float scale = 1.0f) {
       return {c.r / 255.0f * scale, c.g / 255.0f * scale, c.b / 255.0f * scale};
    }
@@ -214,15 +317,19 @@ void main() {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas3D::loadGpuResources() {
-   auto make = [](const char* vs, const char* fs){
+   auto make = [](const char* vs, const char* fs, bool cameraRelative){
       auto shader = ReyShader::makeShader(ShaderPrototype::fromMemory(vs, fs));
       shader->setLocation(SHADER_LOC_MATRIX_MODEL, "matModel");
       shader->setLocation(SHADER_LOC_MATRIX_NORMAL, "matNormal");
+      if (cameraRelative) {
+         shader->setLocation(SHADER_LOC_MATRIX_VIEW, "matView");
+         shader->setLocation(SHADER_LOC_MATRIX_PROJECTION, "matProjection");
+      }
       return shader;
    };
-   _lightShader = make(LIGHT_VS, LIGHT_FS);
-   _skinnedLightShader = make(SKINNED_VS, LIGHT_FS);
-   _skinnedFlatShader = make(SKINNED_VS, FLAT_FS);
+   _lightShader = make(LIGHT_VS, LIGHT_FS, true);
+   _skinnedLightShader = make(SKINNED_VS, LIGHT_FS, true);
+   _skinnedFlatShader = make(SKINNED_FLAT_VS, FLAT_FS, false);
    for (size_t i = 0; i < _uniforms.size(); i++) {
       auto& shader = i == 0 ? *_lightShader : *_skinnedLightShader;
       shader.setLocation(SHADER_LOC_COLOR_SPECULAR, "finish");
@@ -276,20 +383,36 @@ void Canvas3D::uploadLightUniforms(const std::vector<const Light3D*>& lights, co
 // Depth textures are owned by the framebuffers. Only meshes take part, never panels, overlays or particles.
 struct Canvas3D::DepthMaps {
    int size, width, height;
+   bool reversedZ;
    unsigned fbo[3]{}, depth[3]{};
    Matrix vp[2]{};
    std::shared_ptr<ReyShader> rigid, skinned;
    bool ready = true;
-   DepthMaps(int resolution, int w, int h): size(resolution), width(w), height(h) {
+   DepthMaps(int resolution, int w, int h, bool revZ): size(resolution), width(w), height(h), reversedZ(revZ) {
       const char* fs = "#version 330\nvoid main(){}";
-      rigid = ReyShader::makeShader(ShaderPrototype::fromMemory(LIGHT_VS, fs));
-      skinned = ReyShader::makeShader(ShaderPrototype::fromMemory(SKINNED_VS, fs));
+      auto makeDepth = [&](const char* vs) {
+         auto shader = ReyShader::makeShader(ShaderPrototype::fromMemory(vs, fs));
+         shader->setLocation(SHADER_LOC_MATRIX_MODEL, "matModel");
+         shader->setLocation(SHADER_LOC_MATRIX_VIEW, "matView");
+         shader->setLocation(SHADER_LOC_MATRIX_PROJECTION, "matProjection");
+         return shader;
+      };
+      rigid = makeDepth(DEPTH_VS);
+      skinned = makeDepth(SKINNED_DEPTH_VS);
       for (int i = 0; i < 3; ++i) {
          const bool camera = i == 2;
          if (camera ? width == 0 : size == 0) continue;
          fbo[i] = rlLoadFramebuffer();
-         depth[i] = rlLoadTextureDepth(camera ? width : size, camera ? height : size, false);
-         glBindTexture(GL_TEXTURE_2D, depth[i]);
+         if (camera && reversedZ) {
+            glGenTextures(1, &depth[i]);
+            glBindTexture(GL_TEXTURE_2D, depth[i]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+         } else {
+            depth[i] = rlLoadTextureDepth(camera ? width : size, camera ? height : size, false);
+            glBindTexture(GL_TEXTURE_2D, depth[i]);
+         }
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, camera ? GL_NONE : GL_COMPARE_REF_TO_TEXTURE);
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, camera ? GL_NEAREST : GL_LINEAR);
@@ -311,7 +434,7 @@ struct Canvas3D::DepthMaps {
 };
 
 void Canvas3D::renderDepth(RenderContext3D& context, Internal::Drawable3D* node) {
-   if (!node->getVisible() || node->getOwnViewOnly()) return;
+   if (!node->getVisible() || node->getOwnViewOnly() || node->getForeground()) return;
    context.push(node->getLocalTransform());
    if (node->getBlend() == Blend3D::OPAQUE &&
        (dynamic_cast<MeshInstance3D*>(node) || dynamic_cast<ModelInstance3D*>(node) || dynamic_cast<SkinnedModelInstance3D*>(node))) {
@@ -323,7 +446,8 @@ void Canvas3D::renderDepth(RenderContext3D& context, Internal::Drawable3D* node)
    context.pop();
 }
 
-void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light3D*>& lights) {
+void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light3D*>& lights,
+                                  const Matrix& view, const Matrix& baseProj, float nearPlane, float farPlane, bool reversedZ) {
    const auto& env = scene._environment;
    int sun = -1;
    if (!_borrowing && env.nearShadow > 0 && env.farShadow > env.nearShadow && env.resolution > 0) {
@@ -331,18 +455,10 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          if (lights[i]->getType() == Light3D::Type::DIRECTIONAL) {sun = (int)i; break;}
    }
    bool ao = env.occlusion && !_borrowing;
-   const Matrix view = rlGetMatrixModelview(), projection = rlGetMatrixProjection();
-   Matrix aoProjection = projection;
-   if (ao && projection.m11 == -1.f && projection.m15 == 0.f) {
-      // AO starts at 0.8 m. Spend more depth precision on the visible scene
-      // without clipping close geometry in the main pass or changing the FOV.
-      const float nearPlane = .25f;
-      const float inverseFar = (projection.m10 + 1.f) / projection.m14;
-      if (projection.m14 / (projection.m10 - 1.f) < nearPlane && nearPlane * inverseFar < 1.f) {
-         aoProjection.m10 = -(1.f + nearPlane * inverseFar) / (1.f - nearPlane * inverseFar);
-         aoProjection.m14 = -2.f * nearPlane / (1.f - nearPlane * inverseFar);
-      }
-   }
+   // AO starts at 0.8 m. Spend more depth precision on the visible scene without clipping main-pass geometry.
+   const float aoNear = std::max(nearPlane, .25f);
+   const float aoFar = farPlane > aoNear ? farPlane : std::max(aoNear + 1.f, (float)rlGetCullDistanceFar());
+   const Matrix aoProjection = ao ? projectionWithClipPlanes(baseProj, aoNear, aoFar, reversedZ) : baseProj;
    if (sun >= 0 || ao) {
       rlDrawRenderBatchActive();
       ScopeScissor::ScopeSuspend clip;
@@ -352,21 +468,29 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       const bool depthEnabled = glIsEnabled(GL_DEPTH_TEST);
       const int size = sun >= 0 ? std::clamp(env.resolution, 256, 4096) : 0;
       const int w = ao ? std::max(1, viewport[2]/2) : 0, h = ao ? std::max(1, viewport[3]/2) : 0;
-      if (!_depthMaps || _depthMaps->size != size || _depthMaps->width != w || _depthMaps->height != h)
-         _depthMaps = std::make_shared<DepthMaps>(size, w, h);
+      if (!_depthMaps || _depthMaps->size != size || _depthMaps->width != w || _depthMaps->height != h || _depthMaps->reversedZ != reversedZ)
+         _depthMaps = std::make_shared<DepthMaps>(size, w, h, reversedZ);
       auto& maps = *_depthMaps;
       const Vector3 dir = sun < 0 ? Vector3{} : (Vector3)static_cast<const DirectionalLight3D*>(lights[sun])->getGlobalDirection();
       const Vector3 up = std::abs(dir.y) > 0.98f ? Vector3{0,0,1} : Vector3{0,1,0};
       rlEnableDepthTest();
       rlViewport(0, 0, size, size);
       if (!maps.ready) {sun = -1; ao = false;}
-      auto drawDepth = [&](int i, Matrix modelView, Matrix proj){
+      auto setDepthMode = [&](int camRel) {
+         for (const auto& program : {maps.rigid, maps.skinned}) {
+            const Shader& s = program->getShader();
+            SetShaderValue(s, GetShaderLocation(s, "cameraRelative"), &camRel, SHADER_UNIFORM_INT);
+            if (camRel) SetShaderValue(s, GetShaderLocation(s, "viewPos"), &_camera3D.position, SHADER_UNIFORM_VEC3);
+         }
+      };
+      auto drawDepth = [&](int i, Matrix modelView, Matrix proj, bool zeroToOne){
          rlEnableFramebuffer(maps.fbo[i]);
          glClear(GL_DEPTH_BUFFER_BIT);
          rlSetMatrixModelview(modelView);
          rlSetMatrixProjection(proj);
          RenderContext3D depth(maps.rigid, maps.skinned);
-         depth.setFrustum(Frustum3D::fromCamera(modelView, proj));
+         depth.setReversedZ(zeroToOne);
+         depth.setFrustum(Frustum3D::fromCamera(modelView, proj, zeroToOne));
          for (auto& child : scene.getChildren())
             if (auto drawable = child->as<Internal::Drawable3D>()) renderDepth(depth, drawable.value());
          rlDrawRenderBatchActive();
@@ -378,6 +502,7 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       glGetFloatv(GL_POLYGON_OFFSET_UNITS, &units);
       glEnable(GL_POLYGON_OFFSET_FILL);
       glPolygonOffset(1.85f, 2.f);
+      setDepthMode(0);
       for (int i = 0; sun >= 0 && i < 2; i++) {
          // Snap in light space. A stationary surface keeps its texels as the camera moves.
          const float r = i ? env.farShadow : env.nearShadow;
@@ -387,16 +512,18 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          light.m13 = std::round(light.m13 / step) * step;
          const Matrix ortho = MatrixOrtho(-r, r, -r, r, 0.1, 2 * reach);
          maps.vp[i] = MatrixMultiply(light, ortho);
-         drawDepth(i, light, ortho);
+         drawDepth(i, light, ortho, false);
       }
       glPolygonOffset(factor, units);
       if (!biased) glDisable(GL_POLYGON_OFFSET_FILL);
       if (ao) {
          rlViewport(0, 0, w, h);
-         drawDepth(2, view, aoProjection);
+         setDepthMode(1);
+         DepthStateScope aoDepth(reversedZ);
+         drawDepth(2, view, aoProjection, reversedZ);
       }
       rlSetMatrixModelview(view);
-      rlSetMatrixProjection(projection);
+      rlSetMatrixProjection(baseProj);
       if (!depthEnabled) rlDisableDepthTest();
       rlEnableFramebuffer(previous);
       rlViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -416,7 +543,9 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       SetShaderValue(s, loc("aoRadius"), &radius, SHADER_UNIFORM_FLOAT);
       if (ao) {
          const int cameraSlot = 14;
+         const float depthMap[] = {reversedZ ? 1.f : 2.f, reversedZ ? 0.f : -1.f};
          SetShaderValue(s, loc("cameraDepth"), &cameraSlot, SHADER_UNIFORM_INT);
+         SetShaderValue(s, loc("aoDepthMap"), depthMap, SHADER_UNIFORM_VEC2);
          SetShaderValueMatrix(s, loc("aoView"), view);
          SetShaderValueMatrix(s, loc("aoProjection"), aoProjection);
          SetShaderValueMatrix(s, loc("aoInverseProjection"), MatrixInvert(aoProjection));
@@ -487,21 +616,49 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
       RenderContext3D context3D(defaultShader, lights.empty() ? _skinnedFlatShader : _skinnedLightShader);
       context3D.setEye(Vec3<float>(_camera3D.position));
       auto cameraMode = renderContext.cameraContext(_camera3D);
-      if (!lights.empty()) prepareEnvironment(scene, lights);
-      //what this camera sees, from the matrices it's drawn with (the camera's view, the projection for this target)
-      if (_frustumCulling) context3D.setFrustum(Frustum3D::fromCamera(rlGetMatrixModelview(), rlGetMatrixProjection()));
-      std::vector<Deferred3D> deferred;
-      // the sky first, behind everything; then the rest
-      for (auto& child : scene.getChildren()) {
-         if (auto sky = child->as<Sky3D>()) doRender3D(context3D, sky.value(), nullptr);
-      }
-      for (auto& child : scene.getChildren()) {
-         if (child->as<Sky3D>()) continue;
-         if (auto drawable = child->as<Internal::Drawable3D>()) {
-            doRender3D(context3D, drawable.value(), &deferred);
+      const Matrix view = rlGetMatrixModelview(), baseProj = rlGetMatrixProjection();
+      const bool useReversedZ = _reversedZ && Internal::supportsReversedZ();
+      const float nearPlane = _nearPlane > 0 ? _nearPlane : (float)rlGetCullDistanceNear();
+      const float farPlane = _farPlane > 0 ? _farPlane : (float)rlGetCullDistanceFar();
+      const Matrix worldProj = projectionWithClipPlanes(baseProj, nearPlane, farPlane, useReversedZ);
+      if (!lights.empty()) prepareEnvironment(scene, lights, view, baseProj, nearPlane, farPlane, useReversedZ);
+      {
+         DepthStateScope depthState(useReversedZ);
+         glClear(GL_DEPTH_BUFFER_BIT);
+         rlSetMatrixProjection(worldProj);
+         context3D.setReversedZ(useReversedZ);
+         //what this camera sees, from the matrices it's drawn with (the camera's view, the projection for this target)
+         if (_frustumCulling) context3D.setFrustum(Frustum3D::fromCamera(view, worldProj, useReversedZ));
+         std::vector<Deferred3D> deferred;
+         std::vector<Foreground3D> foreground;
+         // the sky first, behind everything; then the rest
+         for (auto& child : scene.getChildren()) {
+            if (auto sky = child->as<Sky3D>()) doRender3D(context3D, sky.value(), nullptr, nullptr);
          }
+         for (auto& child : scene.getChildren()) {
+            if (child->as<Sky3D>()) continue;
+            if (auto drawable = child->as<Internal::Drawable3D>()) {
+               doRender3D(context3D, drawable.value(), &deferred, &foreground);
+            }
+         }
+         renderDeferred(context3D, deferred);
+         if (!foreground.empty() && !_borrowing) {
+            rlDrawRenderBatchActive();
+            glClear(GL_DEPTH_BUFFER_BIT);
+            const Matrix fgProj = projectionWithClipPlanes(baseProj, _foregroundNear, _foregroundFar, useReversedZ);
+            rlSetMatrixProjection(fgProj);
+            if (_frustumCulling) context3D.setFrustum(Frustum3D::fromCamera(view, fgProj, useReversedZ));
+            std::vector<Deferred3D> fgDeferred;
+            for (const Foreground3D& fg : foreground) {
+               context3D.push(fg.parentTransform);
+               doRender3D(context3D, fg.drawable, &fgDeferred, nullptr);
+               context3D.pop();
+            }
+            renderDeferred(context3D, fgDeferred);
+            rlDrawRenderBatchActive();
+         }
+         rlSetMatrixProjection(baseProj);
       }
-      renderDeferred(context3D, deferred);
       _drawCounts = context3D.counts;
       if (_depthMaps) {
          for (int slot : {12, 13, 14}) {rlActiveTextureSlot(slot); rlDisableTexture();}
@@ -511,9 +668,14 @@ void Canvas3D::renderScene3D(RenderContext& renderContext) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawable, std::vector<Deferred3D>* deferred) {
+void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawable,
+                          std::vector<Deferred3D>* deferred, std::vector<Foreground3D>* foreground) {
    if (!drawable->_visible) return;
-   if (_borrowing && drawable->_ownViewOnly) return; //(another's camera: not seen by it)
+   if (_borrowing && (drawable->_ownViewOnly || drawable->_foreground)) return; //(another's camera: not seen by it)
+   if (drawable->_foreground && foreground) {
+      foreground->push_back({drawable, context.getTransform()});
+      return;
+   }
    context.push(drawable->getLocalTransform());
    //out of the camera's sight: not drawn (its children may be in it, so they're still asked)
    const auto bounds = drawable->getLocalBounds();
@@ -532,7 +694,7 @@ void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawab
    }
    for (auto& child : drawable->getChildren()) {
       if (auto childDrawable = child->as<Internal::Drawable3D>()) {
-         doRender3D(context, childDrawable.value(), deferred);
+         doRender3D(context, childDrawable.value(), deferred, foreground);
       } else if (auto isPanel = child->as<Canvas>()) {
          drawPanel(context, isPanel.value());
       }
@@ -726,6 +888,27 @@ Handled Canvas3D::_processBackgroundInput(const InputEvent& event) {
    }
    _mousePick = nullptr;
    return handled;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+RenderContext3D::PolygonOffsetScope::PolygonOffsetScope(const ReyMaterial& material, bool reversedZ) {
+   if (!material.hasPolygonOffset()) return;
+   _active = true;
+   rlDrawRenderBatchActive();
+   _wasEnabled = glIsEnabled(GL_POLYGON_OFFSET_FILL) == GL_TRUE;
+   glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &_prevFactor);
+   glGetFloatv(GL_POLYGON_OFFSET_UNITS, &_prevUnits);
+   const float sign = reversedZ ? -1.f : 1.f;
+   glEnable(GL_POLYGON_OFFSET_FILL);
+   glPolygonOffset(sign * material.getPolygonOffsetFactor(), sign * material.getPolygonOffsetUnits());
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+RenderContext3D::PolygonOffsetScope::~PolygonOffsetScope() {
+   if (!_active) return;
+   rlDrawRenderBatchActive();
+   glPolygonOffset(_prevFactor, _prevUnits);
+   if (!_wasEnabled) glDisable(GL_POLYGON_OFFSET_FILL);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

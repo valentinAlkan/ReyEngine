@@ -31,6 +31,15 @@ namespace ReyEngine {
       /// the vertical field of view, in degrees (perspective cameras)
       void setFieldOfView(float degrees){_camera3D.fovy = degrees;}
       [[nodiscard]] float getFieldOfView() const {return _camera3D.fovy;}
+      /// Clip planes for the main 3D scene pass (0 or negative falls back to rlgl's global clip planes).
+      void setClipPlanes(float nearPlane, float farPlane){_nearPlane = nearPlane; _farPlane = farPlane;}
+      [[nodiscard]] float getNearClip() const {return _nearPlane;}
+      [[nodiscard]] float getFarClip() const {return _farPlane;}
+      /// Clip planes for the depth-cleared foreground pass (nodes with Drawable3D::setForeground(true)).
+      void setForegroundClipPlanes(float nearPlane, float farPlane){_foregroundNear = nearPlane; _foregroundFar = farPlane;}
+      /// Use 32-bit float Reversed-Z depth when the GL context supports glClipControl (on by default).
+      void setReversedZ(bool enabled){_reversedZ = enabled;}
+      [[nodiscard]] bool getReversedZ() const {return _reversedZ;}
       // The camera the 3D scene is viewed through. Like Canvas::getCamera (which still applies to any 2D widgets
       // in the background layer), this is the raylib camera itself.
       Camera3D& getCamera3D(){return _camera3D;}
@@ -90,8 +99,11 @@ namespace ReyEngine {
       // draw a 3D node and its 3D descendants. The 3D counterpart of Canvas::doRender
       /// what's see-through, put off till everything opaque's drawn: with where it was, and how far from the eye
       struct Deferred3D {Internal::Drawable3D* drawable; Transform3D transform; float far;};
+      /// a foreground subtree collected during the world pass to be drawn after a depth clear
+      struct Foreground3D {Internal::Drawable3D* drawable; Transform3D parentTransform;};
       /// draws the opaque, and adds the see-through to deferred (null: draws them all as they come)
-      static void doRender3D(RenderContext3D&, Internal::Drawable3D*, std::vector<Deferred3D>* deferred = nullptr);
+      static void doRender3D(RenderContext3D&, Internal::Drawable3D*, std::vector<Deferred3D>* deferred = nullptr,
+                             std::vector<Foreground3D>* foreground = nullptr);
       /// then those, furthest first, blended, without writing depth
       static void renderDeferred(RenderContext3D&, std::vector<Deferred3D>& deferred);
       // find the visible lights in a 3D subtree
@@ -129,7 +141,11 @@ namespace ReyEngine {
       std::shared_ptr<DepthMaps> _depthMaps;
       Environment _environment;
       void renderDepth(RenderContext3D&, Internal::Drawable3D*);
-      void prepareEnvironment(Canvas3D& scene, const std::vector<const Light3D*>& lights);
+      void prepareEnvironment(Canvas3D& scene, const std::vector<const Light3D*>& lights,
+                              const Matrix& view, const Matrix& baseProj, float nearPlane, float farPlane, bool reversedZ);
+      float _nearPlane = 0, _farPlane = 0;
+      float _foregroundNear = 0.01f, _foregroundFar = 10.f;
+      bool _reversedZ = true;
       bool _gpuLoaded = false;
       std::shared_ptr<ReyShader> _lightShader;
       std::shared_ptr<ReyShader> _skinnedLightShader, _skinnedFlatShader; //for skinned meshes, lit and not

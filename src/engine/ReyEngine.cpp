@@ -1,11 +1,42 @@
 #include "ReyEngine.h"
+#include "../thirdParty/raylib/src/external/glad.h"
 #include "rlgl.h"
 #include "raymath.h"
 #include <cstring>
 #include "ReyEngineDefaultFont.h"
 
+extern "C" void (*glfwGetProcAddress(const char* procname))(void);
+
 using namespace ReyEngine;
 using namespace std;
+
+namespace {
+   constexpr GLenum REY_GL_LOWER_LEFT = 0x8CA1;
+   constexpr GLenum REY_GL_NEGATIVE_ONE_TO_ONE = 0x935E;
+   constexpr GLenum REY_GL_ZERO_TO_ONE = 0x935F;
+   using ClipControlFn = void (GLAD_API_PTR *)(GLenum, GLenum);
+
+   ClipControlFn loadClipControl() {
+      static bool probed = false;
+      static ClipControlFn fn = nullptr;
+      if (!probed) {
+         probed = true;
+         fn = reinterpret_cast<ClipControlFn>(glfwGetProcAddress("glClipControl"));
+         Logger::info() << "Depth buffer: " << (fn ? "32F Reversed-Z (glClipControl)" : "24-bit standard-Z (glClipControl unavailable)") << endl;
+      }
+      return fn;
+   }
+}
+
+bool ReyEngine::Internal::supportsReversedZ() {
+   return loadClipControl() != nullptr;
+}
+
+void ReyEngine::Internal::setClipControlZeroToOne(bool zeroToOne) {
+   if (auto fn = loadClipControl()) {
+      fn(REY_GL_LOWER_LEFT, zeroToOne ? REY_GL_ZERO_TO_ONE : REY_GL_NEGATIVE_ONE_TO_ONE);
+   }
+}
 
 /////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -399,7 +430,24 @@ void ReyEngine::RenderTarget::setSize(const Size<int> &newSize) {
       UnloadRenderTexture(_tex);
    }
    //allocate at the supersampled density; _size stays logical, which is all anyone else sees
-   _tex = LoadRenderTexture((int)(newSize.x * _renderScale), (int)(newSize.y * _renderScale));
+   const int pixelW = (int)(newSize.x * _renderScale);
+   const int pixelH = (int)(newSize.y * _renderScale);
+   _tex = LoadRenderTexture(pixelW, pixelH);
+   // Upgrade the FBO depth renderbuffer to 32-bit float when Reversed-Z is available, so 3D canvases get
+   // float depth without an extra offscreen pass or blit.
+   if (Internal::supportsReversedZ() && _tex.id > 0 && _tex.depth.id > 0 && glIsRenderbuffer(_tex.depth.id)) {
+      const unsigned previousFbo = rlGetActiveFramebuffer();
+      glBindRenderbuffer(GL_RENDERBUFFER, _tex.depth.id);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, pixelW, pixelH);
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+      rlEnableFramebuffer(_tex.id);
+      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+         glBindRenderbuffer(GL_RENDERBUFFER, _tex.depth.id);
+         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, pixelW, pixelH);
+         glBindRenderbuffer(GL_RENDERBUFFER, 0);
+      }
+      rlEnableFramebuffer(previousFbo);
+   }
    _texLoaded = true;
    _size = newSize;
    if (_renderScale != 1.0f) {
