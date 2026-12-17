@@ -54,7 +54,7 @@ uniform float fogDensity;
 uniform vec4 finish;
 uniform int sunIndex;
 uniform sampler2D cameraDepth;
-uniform mat4 cameraVP, inverseVP;
+uniform mat4 aoView, aoProjection, aoInverseProjection;
 uniform float aoRadius;
 uniform vec2 grade;
 
@@ -62,7 +62,15 @@ uniform vec2 grade;
 // Reconstruct neighbours at pixel centres to keep a flat surface free of self-occlusion.
 float ambientVisibility(vec3 n, float distanceToEye) {
     if (aoRadius <= 0.0 || distanceToEye > 45.0 || distanceToEye < .8) return 1.0;
-    vec4 clip = cameraVP * vec4(fragPosition, 1);
+    // Keep the camera translation out of the inverse projection. Unprojecting
+    // into world space loses small depth differences far from the origin.
+    vec3 center = mat3(aoView) * (fragPosition - viewPos);
+    vec3 normal = mat3(aoView) * n;
+    vec4 clip = aoProjection * vec4(center, 1);
+    // Two 24-bit depth steps, converted to view-space metres by differentiating
+    // z/w with respect to window depth (NDC spans twice the window range).
+    float dz = abs(aoInverseProjection[2].z - center.z * aoInverseProjection[2].w) * clip.w;
+    float bias = max(.012, dz * (4.0 / 16777216.0));
     vec2 uv = .5 + .5 * clip.xy / clip.w;
     vec2 size = vec2(textureSize(cameraDepth, 0));
     vec2 radius = vec2(size.y / size.x, 1) * min(.13, .38 * aoRadius / clip.w);
@@ -72,10 +80,10 @@ float ambientVisibility(vec3 n, float distanceToEye) {
         axis = mat2(-.7374,.6755,-.6755,-.7374) * axis;
         vec2 tap = (floor((uv + axis * radius * (float(i)+1.0)/12.0) * size) + .5) / size;
         if (any(lessThan(tap,vec2(0))) || any(greaterThan(tap,vec2(1)))) continue;
-        vec4 other = inverseVP * vec4(vec3(tap, texture(cameraDepth,tap).r)*2.0-1.0,1);
-        vec3 delta = other.xyz / other.w - fragPosition;
+        vec4 other = aoInverseProjection * vec4(vec3(tap, texture(cameraDepth,tap).r)*2.0-1.0,1);
+        vec3 delta = other.xyz / other.w - center;
         float d = length(delta);
-        blocked += max(0.0, (dot(n,delta) - .012) / max(.001,d) - .08)
+        blocked += max(0.0, (dot(normal,delta) - bias) / max(.001,d) - .08)
                    * (1.0 - smoothstep(.12, 1.0, d / aoRadius));
     }
     return 1.0 - min(.54, blocked * .17) * (1.0 - smoothstep(24.0,45.0,distanceToEye));
@@ -324,6 +332,17 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
    }
    bool ao = env.occlusion && !_borrowing;
    const Matrix view = rlGetMatrixModelview(), projection = rlGetMatrixProjection();
+   Matrix aoProjection = projection;
+   if (ao && projection.m11 == -1.f && projection.m15 == 0.f) {
+      // AO starts at 0.8 m. Spend more depth precision on the visible scene
+      // without clipping close geometry in the main pass or changing the FOV.
+      const float nearPlane = .25f;
+      const float inverseFar = (projection.m10 + 1.f) / projection.m14;
+      if (projection.m14 / (projection.m10 - 1.f) < nearPlane && nearPlane * inverseFar < 1.f) {
+         aoProjection.m10 = -(1.f + nearPlane * inverseFar) / (1.f - nearPlane * inverseFar);
+         aoProjection.m14 = -2.f * nearPlane / (1.f - nearPlane * inverseFar);
+      }
+   }
    if (sun >= 0 || ao) {
       rlDrawRenderBatchActive();
       ScopeScissor::ScopeSuspend clip;
@@ -374,7 +393,7 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       if (!biased) glDisable(GL_POLYGON_OFFSET_FILL);
       if (ao) {
          rlViewport(0, 0, w, h);
-         drawDepth(2, view, projection);
+         drawDepth(2, view, aoProjection);
       }
       rlSetMatrixModelview(view);
       rlSetMatrixProjection(projection);
@@ -397,10 +416,10 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       SetShaderValue(s, loc("aoRadius"), &radius, SHADER_UNIFORM_FLOAT);
       if (ao) {
          const int cameraSlot = 14;
-         Matrix vp = MatrixMultiply(view, projection);
          SetShaderValue(s, loc("cameraDepth"), &cameraSlot, SHADER_UNIFORM_INT);
-         SetShaderValueMatrix(s, loc("cameraVP"), vp);
-         SetShaderValueMatrix(s, loc("inverseVP"), MatrixInvert(vp));
+         SetShaderValueMatrix(s, loc("aoView"), view);
+         SetShaderValueMatrix(s, loc("aoProjection"), aoProjection);
+         SetShaderValueMatrix(s, loc("aoInverseProjection"), MatrixInvert(aoProjection));
       }
       const int nearSlot = 12, farSlot = 13;
       SetShaderValue(s, loc("nearMap"), &nearSlot, SHADER_UNIFORM_INT);
