@@ -46,6 +46,29 @@ bool CharacterController3D::setHeight(float height) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+bool CharacterController3D::setShape(float radius, float height) {
+   height = std::max(height, radius * 2);
+   const float wasRadius = _settings.radius, wasHeight = _height;
+   _settings.radius = radius;
+   _height = height;
+   if ((radius <= wasRadius && height <= wasHeight) || !_world || !_world->overlaps(capsuleAt(_feet), _settings.mask)) return true;
+   // grown into something: pushed out sideways (from the ground, walls push straight out), as far as it grew at most,
+   // and not up or down
+   V3 feet = _feet;
+   bool wall = false, ceiling = false;
+   depenetrate(feet, nullptr, wall, ceiling, true);
+   const V3 moved = feet - _feet;
+   const float grew = std::max(0.f, radius - wasRadius) + _settings.skin * 4;
+   if (!ceiling && std::fabs(moved.y) <= _settings.skin * 4 && V3(moved.x, 0, moved.z).magnitude() <= grew && !_world->overlaps(capsuleAt(feet), _settings.mask)) {
+      _feet = feet;
+      return true;
+   }
+   _settings.radius = wasRadius;
+   _height = wasHeight;
+   return false;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void CharacterController3D::clip(V3& velocity, const std::vector<V3>& planes) const {
    for (size_t i = 0; i < planes.size(); i++) {
       const V3& n = planes[i];

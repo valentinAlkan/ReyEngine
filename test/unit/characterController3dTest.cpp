@@ -170,6 +170,31 @@ int main(){
       w.run({0, 0, 4}, 1.5f);
       CHECK(w.body.setHeight(1.8f));
    }
+   {  // thinner and lower (lying down: radius 0.25, 0.5 tall), through a hole 0.6 wide and 0.6 high a standing body
+      // can't get through; out the other side, back to full size; next to a wall, grown, it's pushed off it
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-5, 0, -2.1f}, {-0.3f, 3, -2}));   //a wall, but for a hole x -0.3 to 0.3, under 0.6
+      world.addStaticBox(Aabb({0.3f, 0, -2.1f}, {5, 3, -2}));
+      world.addStaticBox(Aabb({-0.3f, 0.6f, -2.1f}, {0.3f, 3, -2}));
+      Walker w(world, {0, 0, 0});
+      w.run({}, 0.1f);
+      w.run({0, 0, -3}, 2);
+      CHECK(w.feet().z > -2); //standing: stopped by it
+      CHECK(w.body.setShape(0.25f, 0.5f) && near(w.body.getSettings().radius, 0.25f) && near(w.body.getHeight(), 0.5f));
+      w.run({0, 0, -3}, 2);
+      CHECK(w.feet().z < -2.5f); //through
+      CHECK(w.body.setShape(0.4f, 1.8f) && near(w.body.getSettings().radius, 0.4f));
+      // halfway through the hole, it can't get up
+      w.body.setShape(0.25f, 0.5f);
+      w.body.setFeet({0, 0, -2.05f});
+      w.run({}, 0.1f);
+      CHECK(!w.body.setShape(0.4f, 1.8f) && near(w.body.getSettings().radius, 0.25f) && near(w.body.getHeight(), 0.5f));
+      // lying against a wall, it gets up: pushed off it by what it grew
+      w.body.setFeet({2, 0, -1.74f});
+      w.run({}, 0.1f);
+      CHECK(w.body.setShape(0.4f, 1.8f));
+      CHECK(w.feet().z > -1.6f + 0.004f - 0.01f && w.feet().z < -1.55f);
+   }
    {  // very fast at a thin wall: doesn't go through
       auto world = flatWorld();
       world.addStaticBox(Aabb({-20, 0, -5.05f}, {20, 3, -5}));
