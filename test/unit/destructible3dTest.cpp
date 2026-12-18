@@ -198,6 +198,29 @@ int main(){
       }
       CHECK(collapsed && wall.empty() && wall.getSurface().empty());
    }
+   {  // ...or, crumbling its smallest: it keeps within the budget, standing, its biggest cells kept, the smallest gone
+      DestructibleSolid3D::Limits limits{12};
+      limits.crumbleSmallest = true;
+      DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}), limits);
+      SplitMix64 rng(9);
+      size_t trimmed = 0;
+      bool collapsed = false, smallestWent = true;
+      for (int i = 0; i < 60; i++) {
+         const V3 at(rng.range(-3, 3), rng.range(0, 3), 0.3f);
+         if (auto done = wall.carve(jaggedLump(at, 0.3f, rng.next()))) {
+            collapsed |= done->collapsed;
+            trimmed += done->trimmed;
+            if (done->trimmed > 0) {
+               // (none left smaller than what was crumbled for the budget: the trimmed are the last of what crumbled)
+               float least = 1e9f;
+               for (const auto& c : wall.getCells()) least = std::min(least, c.volume());
+               for (size_t k = done->crumbled.size() - done->trimmed; k < done->crumbled.size(); k++) smallestWent &= done->crumbled[k].volume() <= least + 1e-7f;
+            }
+         }
+         CHECK(wall.getCells().size() <= 12);
+      }
+      CHECK(!collapsed && trimmed > 0 && smallestWent && !wall.empty());
+   }
    {  // what holds up what: a stack of breakables on the ground stands; cut the bottom one in two, high up: its top half
       // and all above it are held by nothing
       const ConvexPolyhedron ground = ConvexPolyhedron::box({0, -0.5f, 0}, {10, 0.5f, 10});

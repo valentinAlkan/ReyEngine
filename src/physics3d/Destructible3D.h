@@ -25,6 +25,7 @@ namespace ReyEngine::Physics3D {
       std::vector<ConvexPolyhedron> removed;  //what it took out (the solid inside it)
       std::vector<ConvexPolyhedron> crumbled; //what it left too small or thin to stand, and so crumbled away too
       bool collapsed = false;                 //it was broken into more pieces than it can be: all of it crumbled
+      size_t trimmed = 0;                     //...or, with Limits::crumbleSmallest, so many of its smallest cells did
    };
 
    /// Two cells of a solid glued together, as one of them has it: the other, and where their faces lie against each other
@@ -61,7 +62,8 @@ namespace ReyEngine::Physics3D {
    /// are found by which cells touch (components), and can be taken away (to fall).
    ///
    /// A budget keeps it from going to dust: cells too small or thin to stand crumble away with what's carved, and if it's
-   /// broken into more cells than maxCells, all of it crumbles.
+   /// broken into more cells than maxCells, all of it crumbles (or, with Limits::crumbleSmallest, its smallest cells, till
+   /// it's back within it).
    class DestructibleSolid3D {
    public:
       static constexpr size_t DEFAULT_MAX_CELLS = 768;
@@ -81,6 +83,9 @@ namespace ReyEngine::Physics3D {
          /// of its own (its load through it), not the foot of a tall strip; unless that leaves anything to crumble
          /// (too small or thin): then as the carve's faces come
          V3 up{};
+         /// broken into more than maxCells: its smallest cells crumble till it's within it again, and the rest stands
+         /// (rather than all of it crumbling)
+         bool crumbleSmallest = false;
       };
       explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells = DEFAULT_MAX_CELLS);
       DestructibleSolid3D(ConvexPolyhedron solid, const Limits& limits);

@@ -147,6 +147,33 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
       standingWas.push_back(was[i]);
    }
    _cells = std::move(standing);
+   // broken into more than it can be: its smallest cells, till it's within it again (in order of size, then of place,
+   // so it's the same every time)
+   if (_cells.size() > _limits.maxCells && _limits.crumbleSmallest) {
+      std::vector<size_t> order(_cells.size());
+      std::vector<float> volume(_cells.size());
+      for (size_t i = 0; i < _cells.size(); i++) {
+         order[i] = i;
+         volume[i] = _cells[i].volume();
+      }
+      std::stable_sort(order.begin(), order.end(), [&volume](size_t a, size_t b){return volume[a] < volume[b];});
+      std::vector<char> crumble(_cells.size(), 0);
+      for (size_t k = 0; k < _cells.size() - _limits.maxCells; k++) crumble[order[k]] = 1;
+      std::vector<ConvexPolyhedron> kept;
+      std::vector<uint32_t> keptWas;
+      for (size_t i = 0; i < _cells.size(); i++) {
+         if (crumble[i]) {
+            changed.add(_cells[i].bounds());
+            result.crumbled.push_back(std::move(_cells[i]));
+            result.trimmed++;
+            continue;
+         }
+         kept.push_back(std::move(_cells[i]));
+         keptWas.push_back(standingWas[i]);
+      }
+      _cells = std::move(kept);
+      standingWas = std::move(keptWas);
+   }
    // broken into more than it can be: all of it
    if (_cells.size() > _limits.maxCells) {
       result.collapsed = true;
