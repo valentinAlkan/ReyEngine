@@ -89,10 +89,12 @@ namespace ReyEngine::Physics3D {
    /// at each cell's centroid, and the point loads on it) together, as one section: squeezed or pulled over their area,
    /// sheared across it, and bent (the load's moment about the section's middle, over its second moment of area) more
    /// the further out each is. Each is checked where it's worst against strength. And a cell carries what hangs on it
-   /// through itself: where the joints it's loaded by and those it's held by lie apart, its own section between them
-   /// (a strip, say, a strand of it left between cuts) is checked as a joint is (`within`: crack it there with
-   /// crackThrough). Cells held by nothing carry nothing here (they fall).
+   /// through itself (a part held by it alone, all its load; held by several, each its share by joint area, acting
+   /// where it's joined): where the joints it's loaded by and where it's held (its joints to what's nearer or held, and,
+   /// a supported cell, heldAt: where it's held, if known) lie apart, its own section between them (a strip, say, a
+   /// strand of it left between cuts) is checked as a joint is (`within`: crack it there with crackThrough). Cells held
+   /// by nothing carry nothing here (they fall).
    [[nodiscard]] StressResult stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
                                      const Strength& strength, const std::vector<PointLoad>& loads = {},
-                                     const V3& gravity = V3(0, -9.81f, 0));
+                                     const V3& gravity = V3(0, -9.81f, 0), const std::vector<Aabb>& heldAt = {});
 }

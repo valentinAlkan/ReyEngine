@@ -140,7 +140,8 @@ float ReyEngine::Physics3D::jointLoad(const CellJoint& k, const V3& force, const
 
 /////////////////////////////////////////////////////////////////////////////////////////
 StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
-                                          const Strength& strength, const std::vector<PointLoad>& loads, const V3& gravity) {
+                                          const Strength& strength, const std::vector<PointLoad>& loads, const V3& gravity,
+                                          const std::vector<Aabb>& heldAt) {
    StressResult out;
    const auto& cells = solid.getCells();
    const auto& joints = solid.getJoints();
@@ -260,27 +261,88 @@ StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, cons
    };
    // A cell carrying what hangs on it (force, moment): where the joints it's loaded by (to cells taken) and those it's
    // held by (to cells not yet taken: nearer) lie apart, from one to the other, its own section half way between them
-   const auto checkWithin = [&](uint32_t i, const V3& f, const V3& moment){
-      if (!(f.magnitude() > 0)) return;
-      V3 in, holding;
-      float inArea = 0, holdingArea = 0;
-      for (const CellJoint& k : joints[i]) {
-         if (added[k.cell]) {in += k.at * k.area; inArea += k.area;}
-         else {holding += k.at * k.area; holdingArea += k.area;}
+   // What hangs on each cell, to carry through itself: a part, when a cell nearer first takes it, is shared out among the
+   // cells it's held by (its cut): held by one alone, all of it (its moment too: a panel on the strand it hangs from);
+   // by several, each its share by joint area, acting where it's joined to that one (its moment taken as forces at
+   // each). With where it comes in: the joints' middles and patches.
+   struct Hung {V3 force, moment, at; float area = 0; Aabb patch;};
+   std::vector<Hung> hung(n);
+   std::vector<char> shared(n, 0); //(a part's been shared out: by its root, when it was)
+   const auto shareOut = [&](uint32_t b){
+      const Part& part = parts[b];
+      float all = 0;
+      for (const auto& [cell, j] : part.cut) all += joints[cell][j].area;
+      if (!(all > 0)) return;
+      // the cells it's held by, and its joints to each
+      std::vector<uint32_t> by;
+      for (const auto& [cell, j] : part.cut) {
+         const uint32_t to = joints[cell][j].cell;
+         if (std::find(by.begin(), by.end(), to) == by.end()) by.push_back(to);
       }
-      if (!(inArea > 0) || !(holdingArea > 0)) return;
-      const auto way = (holding / holdingArea - in / inArea).normalize();
+      for (uint32_t h : by) {
+         float area = 0;
+         V3 at;
+         Aabb patch;
+         for (const auto& [cell, j] : part.cut) {
+            const CellJoint& k = joints[cell][j];
+            if (k.cell != h) continue;
+            area += k.area;
+            at += k.at * k.area;
+            patch.add(k.patch);
+         }
+         if (!(area > 0)) continue;
+         at = at / area;
+         Hung& to = hung[h];
+         if (by.size() == 1) {
+            to.force += part.force;
+            to.moment += part.moment;
+         } else {
+            const V3 f = part.force * (area / all);
+            to.force += f;
+            to.moment += at.cross(f);
+         }
+         to.at += at * area;
+         to.area += area;
+         to.patch.add(patch);
+      }
+   };
+   // A cell carrying what hangs on it: from where that comes in to where it's held (its joints to cells not yet taken:
+   // nearer; to parts already held; and, held itself, where it's held), where those lie apart, its own section half way
+   const auto checkWithin = [&](uint32_t i){
+      const Hung& h = hung[i];
+      if (!(h.area > 0) || !(h.force.magnitude() > 0)) return;
+      V3 holding;
+      float holdingArea = 0;
+      std::vector<Aabb> holds;
+      for (const CellJoint& k : joints[i]) {
+         if (added[k.cell] && !parts[root(k.cell)].held) continue; //(what hangs on it)
+         holding += k.at * k.area;
+         holdingArea += k.area;
+         holds.push_back(k.patch);
+      }
+      if (i < supported.size() && supported[i] && i < heldAt.size() && !heldAt[i].empty()) {
+         const V3 size = heldAt[i].size();
+         const float area = std::max({size.x * size.y, size.x * size.z, size.y * size.z, 1e-6f});
+         holding += heldAt[i].center() * area;
+         holdingArea += area;
+         holds.push_back(heldAt[i]);
+      }
+      if (!(holdingArea > 0)) return;
+      const auto way = (holding / holdingArea - h.at / h.area).normalize();
       if (!way) return;
       const V3 d = *way;
       // how far along it each reaches (its patch's corners)
-      float inFar = -FAR, holdingNear = FAR;
-      for (const CellJoint& k : joints[i]) {
+      const auto reach = [&](const Aabb& box, bool far){
+         float r = far ? -FAR : FAR;
          for (int c = 0; c < 8; c++) {
-            const V3 p((c & 1) ? k.patch.hi.x : k.patch.lo.x, (c & 2) ? k.patch.hi.y : k.patch.lo.y, (c & 4) ? k.patch.hi.z : k.patch.lo.z);
-            if (added[k.cell]) inFar = std::max(inFar, p.dot(d));
-            else holdingNear = std::min(holdingNear, p.dot(d));
+            const V3 p((c & 1) ? box.hi.x : box.lo.x, (c & 2) ? box.hi.y : box.lo.y, (c & 4) ? box.hi.z : box.lo.z);
+            r = far ? std::max(r, p.dot(d)) : std::min(r, p.dot(d));
          }
-      }
+         return r;
+      };
+      const float inFar = reach(h.patch, true);
+      float holdingNear = FAR;
+      for (const Aabb& box : holds) holdingNear = std::min(holdingNear, reach(box, false));
       if (!(holdingNear - inFar > 0.002f)) return; //(overlapping: it's carried across, not through)
       const Plane plane{d, (inFar + holdingNear) * 0.5f};
       const auto [under, over] = cells[i].split(plane);
@@ -291,7 +353,7 @@ StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, cons
          if (!on) continue;
          const CellJoint through = jointOf(face, d, i);
          if (!(through.area > 0)) return;
-         checkSection({&through}, {i}, f, moment, (int)i, plane);
+         checkSection({&through}, {i}, h.force, h.moment, (int)i, plane);
          return;
       }
    };
@@ -308,29 +370,17 @@ StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, cons
          const uint32_t other = joints[i][j].cell;
          if (!added[other]) own.cut.push_back({i, j});
       }
-      // what hangs on it alone (the parts already taken it joins, held by nothing else: a panel on the strand it hangs
-      // from), to check it carries it through itself. (A part held by others too carries its moment as forces at each,
-      // and its share through this one isn't known here: not checked.)
-      V3 hungForce, hungMoment;
+      // the parts already taken it joins (none held) shared out among what holds them, if not yet; then what hangs on it
+      // checked through it
       for (const CellJoint& k : joints[i]) {
          if (!added[k.cell] || k.cell == i) continue;
          const uint32_t b = root(k.cell);
-         bool seen = false;
-         for (const CellJoint& o : joints[i]) {
-            if (&o == &k) break;
-            if (o.cell != i && added[o.cell] && root(o.cell) == b) {seen = true; break;}
-         }
-         if (seen || parts[b].held) continue;
-         bool alone = true;
-         for (const auto& [cell, j] : parts[b].cut) {
-            const uint32_t to = joints[cell][j].cell;
-            if (to != i && !added[to]) {alone = false; break;}
-         }
-         if (!alone) continue;
-         hungForce += parts[b].force;
-         hungMoment += parts[b].moment;
+         if (shared[b] || parts[b].held) continue;
+         std::erase_if(parts[b].cut, [&](const std::pair<uint32_t, uint32_t>& e){return added[joints[e.first][e.second].cell] && joints[e.first][e.second].cell != i;});
+         shareOut(b);
+         shared[b] = 1;
       }
-      checkWithin(i, hungForce, hungMoment);
+      checkWithin(i);
       uint32_t r = i;
       for (const CellJoint& k : joints[i]) {
          if (!added[k.cell]) continue;
