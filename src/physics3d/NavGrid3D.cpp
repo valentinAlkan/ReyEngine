@@ -42,12 +42,24 @@ void NavGrid3D::rebuild() {
 }
 
 void NavGrid3D::rebuild(const Aabb& region) {
+   rebuild(std::vector<Aabb>{region});
+}
+
+void NavGrid3D::rebuild(const std::vector<Aabb>& regions) {
+   if (regions.empty()) return;
    if (_nx == 0) {rebuild(); return;}
-   const Aabb r = region.grown(_settings.radius + _settings.cell);
-   const float c = _settings.cell;
-   const long x0 = std::max(0l, (long)std::floor((r.lo.x - _area.lo.x) / c)), x1 = std::min((long)_nx - 1, (long)std::floor((r.hi.x - _area.lo.x) / c));
-   const long z0 = std::max(0l, (long)std::floor((r.lo.z - _area.lo.z) / c)), z1 = std::min((long)_nz - 1, (long)std::floor((r.hi.z - _area.lo.z) / c));
-   for (long z = z0; z <= z1; z++) for (long x = x0; x <= x1; x++) buildColumn((size_t)x, (size_t)z);
+   std::vector<size_t> columns;
+   for (const Aabb& region : regions) {
+      if (region.empty()) continue;
+      const Aabb r = region.grown(_settings.radius + _settings.cell);
+      const float c = _settings.cell;
+      const long x0 = std::max(0l, (long)std::floor((r.lo.x - _area.lo.x) / c)), x1 = std::min((long)_nx - 1, (long)std::floor((r.hi.x - _area.lo.x) / c));
+      const long z0 = std::max(0l, (long)std::floor((r.lo.z - _area.lo.z) / c)), z1 = std::min((long)_nz - 1, (long)std::floor((r.hi.z - _area.lo.z) / c));
+      for (long z = z0; z <= z1; z++) for (long x = x0; x <= x1; x++) columns.push_back((size_t)z * _nx + (size_t)x);
+   }
+   std::sort(columns.begin(), columns.end());
+   columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
+   for (size_t k : columns) buildColumn(k % _nx, k / _nx);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -266,6 +266,17 @@ int main(){
          };
          const DestructibleSolid3D fresh(wall.getCells(), wall.getMadeFaces(), limits); //(no cracks: carving makes none)
          bool ok = alike(wall, fresh, {});
+         if (i % 5 == 4) {
+            // some of it as a solid of its own: a piece of it (the last), and half of it (cut through its cells' joints)
+            const auto partAlike = [&](const std::vector<size_t>& cells){
+               std::vector<ConvexPolyhedron> of;
+               for (size_t c : cells) of.push_back(wall.getCells()[c]);
+               return alike(wall.part(cells, {}), DestructibleSolid3D(of, wall.getMadeFaces(), limits), {});
+            };
+            std::vector<size_t> half;
+            for (size_t c = 0; c < wall.getCells().size(); c++) if (wall.getCells()[c].bounds().center().x < 0) half.push_back(c);
+            ok &= partAlike(wall.components().back()) && partAlike(half);
+         }
          if (i % 10 == 0) {
             // moved (as a piece is into its body's frame): what's worked out moves with it, as if worked out afresh there
             const V3 by(1.5f, -2.25f, 0.75f);
@@ -279,28 +290,49 @@ int main(){
       std::printf("   %d carves, each worked out as afresh: %s\n", checked, same ? "yes" : "no");
       CHECK(same && checked > 50);
    }
-   {  // ...or, crumbling its smallest: it keeps within the budget, standing, its biggest cells kept, the smallest gone
+   {  // ...or, crumbling its smallest: it keeps within the budget, standing
       DestructibleSolid3D::Limits limits{12};
       limits.crumbleSmallest = true;
       DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}), limits);
       SplitMix64 rng(9);
       size_t trimmed = 0;
-      bool collapsed = false, smallestWent = true;
+      bool collapsed = false;
       for (int i = 0; i < 60; i++) {
          const V3 at(rng.range(-3, 3), rng.range(0, 3), 0.3f);
          if (auto done = wall.carve(jaggedLump(at, 0.3f, rng.next()))) {
             collapsed |= done->collapsed;
             trimmed += done->trimmed;
-            if (done->trimmed > 0) {
-               // (none left smaller than what was crumbled for the budget: the trimmed are the last of what crumbled)
-               float least = 1e9f;
-               for (const auto& c : wall.getCells()) least = std::min(least, c.volume());
-               for (size_t k = done->crumbled.size() - done->trimmed; k < done->crumbled.size(); k++) smallestWent &= done->crumbled[k].volume() <= least + 1e-7f;
-            }
          }
          CHECK(wall.getCells().size() <= 12);
       }
-      CHECK(!collapsed && trimmed > 0 && smallestWent && !wall.empty());
+      CHECK(!collapsed && trimmed > 0 && !wall.empty());
+   }
+   {  // ...the smallest about the carve: a long wall cut up at one end, then the other; once that's cut up too, what's
+      // trimmed is all at that end, and small cells the first left are still there
+      DestructibleSolid3D::Limits limits{120};
+      limits.crumbleSmallest = true;
+      DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {4, 1.5f, 0.3f}), limits);
+      SplitMix64 rng(21);
+      for (int i = 0; i < 25; i++) (void)wall.carve(jaggedLump(V3(rng.range(-4, -2.5f), rng.range(0, 3), 0.3f), 0.3f, rng.next()));
+      const auto leftSmall = [&wall](){
+         size_t n = 0;
+         for (const auto& c : wall.getCells()) n += c.bounds().center().x < -1.5f && c.volume() < 0.02f;
+         return n;
+      };
+      size_t before = 0, trimmed = 0;
+      bool near = true;
+      for (int i = 0; i < 60; i++) {
+         const V3 at(rng.range(2.5f, 4), rng.range(0, 3), 0.3f);
+         const auto done = wall.carve(jaggedLump(at, 0.3f, rng.next()));
+         if (done && i >= 30) {
+            trimmed += done->trimmed;
+            for (size_t k = done->crumbled.size() - done->trimmed; k < done->crumbled.size(); k++) near &= done->crumbled[k].bounds().center().x > 0.5f;
+         }
+         CHECK(wall.getCells().size() <= 120);
+         if (i == 29) before = leftSmall();
+      }
+      std::printf("   trimmed at the far end %zu (all of them: %s), small cells left at the first %zu of %zu\n", trimmed, near ? "yes" : "no", leftSmall(), before);
+      CHECK(trimmed > 0 && near && before > 0 && leftSmall() == before);
    }
    {  // what holds up what: a stack of breakables on the ground stands; cut the bottom one in two, high up: its top half
       // and all above it are held by nothing

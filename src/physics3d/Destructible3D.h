@@ -69,8 +69,8 @@ namespace ReyEngine::Physics3D {
    /// are found by which cells touch (components), and can be taken away (to fall).
    ///
    /// A budget keeps it from going to dust: cells too small or thin to stand crumble away with what's carved, and if it's
-   /// broken into more cells than maxCells, all of it crumbles (or, with Limits::crumbleSmallest, its smallest cells, till
-   /// it's back within it).
+   /// broken into more cells than maxCells, all of it crumbles (or, with Limits::crumbleSmallest, its smallest cells, the nearer
+   /// the carve the sooner, till it's back within it).
    class DestructibleSolid3D {
    public:
       static constexpr size_t DEFAULT_MAX_CELLS = 768;
@@ -90,8 +90,8 @@ namespace ReyEngine::Physics3D {
          /// of its own (its load through it), not the foot of a tall strip; unless that leaves anything to crumble
          /// (too small or thin): then as the carve's faces come
          V3 up{};
-         /// broken into more than maxCells: its smallest cells crumble till it's within it again, and the rest stands
-         /// (rather than all of it crumbling)
+         /// broken into more than maxCells: its smallest cells crumble till it's within it again, the nearer the carve
+         /// the sooner (its size weighed more the further off), and the rest stands (rather than all of it crumbling)
          bool crumbleSmallest = false;
       };
       explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells = DEFAULT_MAX_CELLS);
@@ -108,6 +108,10 @@ namespace ReyEngine::Physics3D {
       std::optional<CarveResult> carve(const std::vector<ConvexPolyhedron>& pieces);
       /// Take cells away (to make something else of): they're gone from it, and given back, in the order asked for.
       std::vector<ConvexPolyhedron> take(const std::vector<size_t>& cells);
+      /// A solid of some of its cells (in the order asked for), as they are, with these cracks: as if made of them afresh,
+      /// but what it has worked out of them kept, only those that lay against the rest worked out again (a big piece
+      /// broken off made afresh was most of a step).
+      [[nodiscard]] DestructibleSolid3D part(const std::vector<size_t>& cells, std::vector<Crack> cracks) const;
 
       [[nodiscard]] const std::vector<ConvexPolyhedron>& getCells() const {return _cells;}
       /// the cells each cell's glued to (where their faces lie against each other), by index
@@ -160,10 +164,11 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::vector<ConvexPolyhedron> leftOf(const ConvexPolyhedron& cell, const ConvexPolyhedron& piece) const;
       void merge(std::vector<uint32_t>& was);
       /// Works out its surface and what touches what, after its cells changed: was says which cell each was before (NEW
-      /// for new ones); only the new, and those touching a cell gone, are worked out again.
+      /// for new ones); only the new, and those that touched a cell gone, are worked out again.
       void update(const std::vector<uint32_t>& was);
-      /// one cell's part of the surface (its faces not against another's) and the cells it's glued to
-      void work(size_t cell, std::vector<CellJoint>& joints, std::vector<SurfaceTriangle>& surface) const;
+      /// one cell's part of the surface (its faces not against another's), the cells it's glued to, and those it touches
+      /// (any of their faces against its own, glued or not: what it's worked out from)
+      void work(size_t cell, std::vector<CellJoint>& joints, std::vector<SurfaceTriangle>& surface, std::vector<uint32_t>& touching) const;
       /// whether faces lying against each other there (on plane, about at) are cracked apart
       [[nodiscard]] bool cracked(const Plane& plane, const V3& at) const;
       /// whether two cells lie against each other only across a crack (so mustn't be merged)
@@ -173,6 +178,7 @@ namespace ReyEngine::Physics3D {
       Limits _limits;
       std::vector<std::vector<uint32_t>> _neighbours;
       std::vector<std::vector<CellJoint>> _joints;
+      std::vector<std::vector<uint32_t>> _touching; //(see work)
       std::vector<Crack> _cracks;
       std::vector<std::vector<SurfaceTriangle>> _cellSurface;
       std::vector<Aabb> _cellBounds; //(each cell's box when last worked out: where the cells gone since were)

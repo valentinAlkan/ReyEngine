@@ -31,9 +31,11 @@ namespace ReyEngine::Physics3D {
    public:
       static constexpr size_t MAX_FLOORS = 4;    //in a column
       NavGrid3D(const PhysicsWorld3D& world, const NavSettings& settings = {});
-      /// map it all again, or the columns within a region (where the world's changed)
+      /// map it all again, or the columns within a region (where the world's changed), or within any of several (each
+      /// column once, however many it's in)
       void rebuild();
       void rebuild(const Aabb& region);
+      void rebuild(const std::vector<Aabb>& regions);
 
       [[nodiscard]] const NavSettings& getSettings() const {return _settings;}
       [[nodiscard]] size_t columnsX() const {return _nx;}
