@@ -330,5 +330,91 @@ int main(){
       CHECK(closed(once.getTriangles(), 1e-2));
       CHECK(!once.carve(std::vector<ConvexPolyhedron>{ConvexPolyhedron::box({5, 5, 5}, {0.1f, 0.1f, 0.1f})}).has_value());
    }
+   {  // stress: a 60 cm wooden panel (10 cm thick, 21.6 kg) hanging from a wall by a strand at its top corner: a strand
+      // 6 mm high is bent past wood's strength (30 MPa) and overloaded, one 4 cm high holds it; cracked, the panel's
+      // apart from the wall, and stays apart when the wall's carved after, and moved
+      auto hanging = [](float strand){
+         const float t = 0.05f;
+         std::vector<ConvexPolyhedron> cells{
+            ConvexPolyhedron::box({0.5075f, 0, 0}, {0.4925f, 1, t}),                    //the wall, x 0.015 to 1
+            ConvexPolyhedron::box({0.0075f, 0.6f - strand / 2, 0}, {0.0075f, strand / 2, t}), //the strand, x 0 to 0.015
+            ConvexPolyhedron::box({-0.3f, 0.3f, 0}, {0.3f, 0.3f, t})};                  //the panel, x -0.6 to 0
+         DestructibleSolid3D::Limits limits;
+         limits.minThickness = 0.001f;
+         return DestructibleSolid3D(cells, {}, limits);
+      };
+      const Strength wood{30e6f, 30e6f, 8e6f};
+      DestructibleSolid3D thin = hanging(0.006f), thick = hanging(0.04f);
+      CHECK(thin.components().size() == 1 && thin.getJoints()[2].size() == 1 && near(thin.getJoints()[2][0].area, 0.0006f, 1e-6f));
+      const StressResult thinStress = stress(thin, {1, 0, 0}, 600, wood), thickStress = stress(thick, {1, 0, 0}, 600, wood);
+      std::printf("   a panel on a strand: 6 mm, %.1f of its strength; 4 cm, %.2f\n", thinStress.worst, thickStress.worst);
+      CHECK(!thinStress.overloaded.empty() && thinStress.worst > 1);
+      CHECK(thickStress.overloaded.empty() && thickStress.worst < 0.5f);
+      // (bent about its thin way: as a 6 mm by 10 cm bar, its section modulus 6e-7 m3)
+      const CellJoint& joint = thin.getJoints()[2][0];
+      CHECK(near(joint.secondMoment({0, 0, 1}), 0.1f * 0.006f * 0.006f * 0.006f / 12, 1e-10f));
+      CHECK(near(joint.secondMoment({0, 1, 0}), 0.006f * 0.1f * 0.1f * 0.1f / 12, 1e-8f));
+      // cracked: apart, and kept apart
+      CHECK(thin.crack(2, 1) && thin.components().size() == 2 && thin.getCracks().size() == 1);
+      CHECK(!thin.crack(2, 1));
+      thin.carve(ConvexPolyhedron::box({0.8f, -0.5f, 0}, {0.05f, 0.05f, 0.2f}));
+      CHECK(thin.components().size() == 2);
+      CHECK(thin.transformed(Mat3(), {3, 0, 0}).components().size() == 2);
+      std::vector<char> wall;
+      for (const auto& cell : thin.getCells()) wall.push_back(cell.bounds().lo.x > 0.01f);
+      CHECK(stress(thin, wall, 600, wood).overloaded.empty()); //(the panel's carried by nothing: it falls)
+   }
+   {  // stress: a cubic metre of concrete (2.4 t) on a column: 2 cm square, crushed (59 MPa, over 40); 10 cm, not
+      auto standing = [](float side){
+         std::vector<ConvexPolyhedron> cells{
+            ConvexPolyhedron::box({0, 0.5f, 0}, {side / 2, 0.5f, side / 2}),
+            ConvexPolyhedron::box({0, 1.5f, 0}, {0.5f, 0.5f, 0.5f})};
+         return DestructibleSolid3D(cells, {}, DestructibleSolid3D::Limits{});
+      };
+      const Strength concrete{20e6f, 40e6f, 10e6f};
+      const StressResult narrow = stress(standing(0.02f), {1, 0}, 2400, concrete), wide = stress(standing(0.1f), {1, 0}, 2400, concrete);
+      std::printf("   a cube on a column: 2 cm, %.2f of its strength; 10 cm, %.2f\n", narrow.worst, wide.worst);
+      CHECK(narrow.overloaded.size() == 1 && near(narrow.worst, 2400 * 9.81f / 0.0004f / 40e6f, 0.05f));
+      CHECK(wide.overloaded.empty());
+   }
+   {  // stress through a cell: a panel (60 cm, 10 cm thick, concrete: 86 kg) hung on the side of a strip 1.5 cm wide whose top is
+      // held between two blocks either side (the strand's inside the strip, not a joint): the strip's own section
+      // between is overloaded, and cracked through there, the panel and the strip's foot come apart from the rest
+      const float t = 0.05f;
+      std::vector<ConvexPolyhedron> cells{
+         ConvexPolyhedron::box({-0.5f, 1.25f, 0}, {0.5f, 0.25f, t}),          //held, left of the strip's top
+         ConvexPolyhedron::box({0.5075f, 1.25f, 0}, {0.4925f, 0.25f, t}),     //held, right of it
+         ConvexPolyhedron::box({0.0075f, 0.75f, 0}, {0.0075f, 0.75f, t}),     //the strip, 0 to 1.5 m up
+         ConvexPolyhedron::box({0.315f, 0.3f, 0}, {0.3f, 0.3f, t})};          //the panel, on its side, low
+      DestructibleSolid3D::Limits limits;
+      limits.minThickness = 0.001f;
+      DestructibleSolid3D solid(cells, {}, limits);
+      const StressResult r = stress(solid, {1, 1, 0, 0}, 2400, Strength{});
+      std::printf("   a panel on a strip: %zu overloaded, worst %.1f\n", r.overloaded.size(), r.worst);
+      CHECK(r.overloaded.size() == 1 && r.overloaded[0].within && r.overloaded[0].a == 2);
+      if (!r.overloaded.empty()) {
+         CHECK(r.overloaded[0].section.normal.y > 0.9f && r.overloaded[0].section.offset > 0.5f && r.overloaded[0].section.offset < 1.0f);
+         CHECK(solid.crackThrough(2, r.overloaded[0].section) && solid.getCells().size() == 5 && solid.components().size() == 2);
+      }
+      CHECK(!solid.crackThrough(2, {{0, 1, 0}, 5}));
+      // (the strip, as strong as steel plate, holds)
+      DestructibleSolid3D whole(cells, {}, limits);
+      CHECK(stress(whole, {1, 1, 0, 0}, 2400, Strength{600e6f, 600e6f, 350e6f}).overloaded.empty());
+   }
+   {  // stress cut by distance: a concrete wall 2.4 m deep, 40 cm thick, standing out 5 m from a block that holds it, in
+      // a grid of 50 cm cells: it carries itself across its whole depth (0.7 MPa where it's held), nothing overloaded
+      std::vector<ConvexPolyhedron> cells;
+      std::vector<char> held;
+      cells.push_back(ConvexPolyhedron::box({0.5f, 1.2f, 0}, {0.5f, 1.2f, 0.2f}));
+      held.push_back(1);
+      for (int x = 0; x < 10; x++) for (int y = 0; y < 6; y++) {
+         cells.push_back(ConvexPolyhedron::box({-0.25f - 0.5f * (float)x, 0.2f + 0.4f * (float)y, 0}, {0.25f, 0.2f, 0.2f}));
+         held.push_back(0);
+      }
+      DestructibleSolid3D wall(cells, {}, DestructibleSolid3D::Limits{});
+      const StressResult r = stress(wall, held, 2400, Strength{});
+      std::printf("   a wall standing out 5 m: %.3f of its strength\n", r.worst);
+      CHECK(r.overloaded.empty() && r.worst > 0.01f && r.worst < 0.1f);
+   }
    return UnitTest::result();
 }

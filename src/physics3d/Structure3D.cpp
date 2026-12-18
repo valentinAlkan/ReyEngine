@@ -1,5 +1,8 @@
 #include "Structure3D.h"
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <queue>
 
 using namespace ReyEngine::Physics3D;
 
@@ -114,4 +117,254 @@ std::vector<std::vector<char>> ReyEngine::Physics3D::heldUpAnchored(const std::v
       for (const RestingOn& r : resting) if (r.lower == i && cell.overlaps(r.where)) holdWhere(r);
    }
    return held;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+float ReyEngine::Physics3D::jointLoad(const CellJoint& k, const V3& force, const V3& through, const Strength& strength) {
+   const float along = force.dot(k.normal);   //into the other: squeezing; out of it: pulling
+   const float squeeze = std::max(0.f, along), pull = std::max(0.f, -along);
+   const float across = (force - k.normal * along).magnitude();
+   const V3 moment = (through - k.at).cross(force);
+   const V3 bent = moment - k.normal * moment.dot(k.normal); //(not twisting it)
+   const float bending = bent.magnitude(), a = k.area;
+   // its section modulus about the axis it's bent about: I / c, c (the furthest fibre) taken as a rectangle's,
+   // sqrt(3 I / A), so sqrt(I A / 3)
+   float stressed = 0;
+   if (bending > 0) {
+      const float second = std::max(k.secondMoment(bent / bending), a * a * 1e-4f);
+      stressed = bending / std::sqrt(second * a / 3);
+   }
+   const float tension = (pull - squeeze) / a + stressed;
+   return std::max({tension / strength.tensile, squeeze / a / strength.compressive, across / a / strength.shear});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
+                                          const Strength& strength, const std::vector<PointLoad>& loads, const V3& gravity) {
+   StressResult out;
+   const auto& cells = solid.getCells();
+   const auto& joints = solid.getJoints();
+   const size_t n = cells.size();
+   if (n < 2 || joints.size() != n) return out;
+   std::vector<V3> middle(n);
+   for (size_t i = 0; i < n; i++) middle[i] = cells[i].centroid();
+   // how far each is from a support, along the joints
+   constexpr float FAR = std::numeric_limits<float>::infinity();
+   std::vector<float> distance(n, FAR);
+   using Open = std::pair<float, uint32_t>;
+   std::priority_queue<Open, std::vector<Open>, std::greater<>> open;
+   for (size_t i = 0; i < n; i++) {
+      if (i < supported.size() && supported[i]) {
+         distance[i] = 0;
+         open.push({0.f, (uint32_t)i});
+      }
+   }
+   while (!open.empty()) {
+      const auto [d, i] = open.top();
+      open.pop();
+      if (d > distance[i]) continue;
+      for (const CellJoint& k : joints[i]) {
+         const float further = d + (middle[k.cell] - middle[i]).magnitude();
+         if (further < distance[k.cell]) {
+            distance[k.cell] = further;
+            open.push({further, k.cell});
+         }
+      }
+   }
+   // each cell's load: its force, and its moment about the origin
+   std::vector<V3> force(n), moment(n);
+   for (size_t i = 0; i < n; i++) {
+      const V3 w = gravity * (density * cells[i].volume());
+      force[i] = w;
+      moment[i] = middle[i].cross(w);
+   }
+   for (const PointLoad& l : loads) {
+      size_t on = n;
+      for (size_t i = 0; i < n && on == n; i++) if (cells[i].contains(l.at, -0.005f)) on = i;
+      if (on == n) {
+         float nearest = FAR;
+         for (size_t i = 0; i < n; i++) {
+            const float d = (middle[i] - l.at).magnitude();
+            if (d < nearest) {nearest = d; on = i;}
+         }
+      }
+      force[on] += l.force;
+      moment[on] += l.at.cross(l.force);
+   }
+   // Cut by how far from a support: the cells further than each cell's distance, taken in turn from the furthest in,
+   // in parts joined together (a union-find). Each part is held up only by its joints to the cells nearer (the cut),
+   // which carry its whole load, as one section (exact for a rigid part: a panel by the strand it hangs from, a wall by
+   // the column under it, an overhang across its whole depth).
+   std::vector<uint32_t> order;
+   for (size_t i = 0; i < n; i++) if (distance[i] < FAR) order.push_back((uint32_t)i);
+   std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b){return distance[a] != distance[b] ? distance[a] > distance[b] : a < b;});
+   struct Part {
+      V3 force, moment;
+      bool held = false;          //it has a support in it (what's held directly takes its load: nothing to check)
+      std::vector<std::pair<uint32_t, uint32_t>> cut; //its joints out (cell, joint), some gone inside it since
+   };
+   std::vector<uint32_t> parent(n);
+   std::vector<Part> parts(n);
+   std::vector<char> added(n, 0);
+   const auto root = [&](uint32_t i){
+      while (parent[i] != i) i = parent[i] = parent[parent[i]];
+      return i;
+   };
+   // A section (joints, each of a cell, facing out of what they hold up) carrying a load (force, and moment about the
+   // origin): squeezed (along its normal) and sheared across it, evenly; bent about its middle. within: a cell's own
+   // section (its plane), not joints.
+   const auto checkSection = [&](const std::vector<const CellJoint*>& section, const std::vector<uint32_t>& owner, const V3& f, const V3& moment, int within, const Plane& plane = {}){
+      // its area, middle, normal (out of what it holds, by area), second moments about its middle (each joint's own,
+      // and its area at its distance)
+      float area = 0;
+      V3 centre, normal, diagonal, off;
+      for (const CellJoint* k : section) {
+         area += k->area;
+         centre += k->at * k->area;
+         normal += k->normal * k->area;
+      }
+      if (!(area > 0)) return;
+      centre = centre / area;
+      normal = normal.normalize().value_or(section.front()->normal);
+      for (const CellJoint* k : section) {
+         const V3 d = k->at - centre;
+         diagonal += k->secondDiagonal + V3(d.x * d.x, d.y * d.y, d.z * d.z) * k->area;
+         off += k->secondOff + V3(d.x * d.y, d.x * d.z, d.y * d.z) * k->area;
+      }
+      const CellJoint whole{0, area, centre, normal, {}, diagonal, off};
+      const float along = f.dot(normal);
+      const float across = (f - normal * along).magnitude() / area;
+      const V3 about = moment - centre.cross(f);
+      const V3 bent = about - normal * about.dot(normal); //(not twisting it)
+      const float bending = bent.magnitude();
+      V3 side; //(across the bending axis: squeezed that way, pulled the other)
+      float second = 1;
+      if (bending > 0) {
+         side = normal.cross(bent / bending);
+         second = std::max(whole.secondMoment(bent / bending), area * area * 1e-6f);
+      }
+      for (size_t s = 0; s < section.size(); s++) {
+         const CellJoint* k = section[s];
+         // each joint's stress along the normal (squeezing: +) at its middle, and as far either way as it reaches
+         float reach = 0;
+         if (bending > 0) reach = std::sqrt(3 * std::max(0.f, k->secondMoment(bent / bending)) / k->area);
+         const float mid = along / area + (bending > 0 ? bending / second * (k->at - centre).dot(side) : 0);
+         const float spread = bending / second * reach;
+         const float squeeze = std::max(0.f, mid + spread), pull = std::max(0.f, -(mid - spread));
+         const float ratio = std::max({pull / strength.tensile, squeeze / strength.compressive, across / strength.shear});
+         out.worst = std::max(out.worst, ratio);
+         if (ratio <= 1) continue;
+         if (within >= 0) out.overloaded.push_back({(uint32_t)within, (uint32_t)within, ratio, true, plane});
+         else out.overloaded.push_back({owner[s], k->cell, ratio});
+      }
+   };
+   // A cell carrying what hangs on it (force, moment): where the joints it's loaded by (to cells taken) and those it's
+   // held by (to cells not yet taken: nearer) lie apart, from one to the other, its own section half way between them
+   const auto checkWithin = [&](uint32_t i, const V3& f, const V3& moment){
+      if (!(f.magnitude() > 0)) return;
+      V3 in, holding;
+      float inArea = 0, holdingArea = 0;
+      for (const CellJoint& k : joints[i]) {
+         if (added[k.cell]) {in += k.at * k.area; inArea += k.area;}
+         else {holding += k.at * k.area; holdingArea += k.area;}
+      }
+      if (!(inArea > 0) || !(holdingArea > 0)) return;
+      const auto way = (holding / holdingArea - in / inArea).normalize();
+      if (!way) return;
+      const V3 d = *way;
+      // how far along it each reaches (its patch's corners)
+      float inFar = -FAR, holdingNear = FAR;
+      for (const CellJoint& k : joints[i]) {
+         for (int c = 0; c < 8; c++) {
+            const V3 p((c & 1) ? k.patch.hi.x : k.patch.lo.x, (c & 2) ? k.patch.hi.y : k.patch.lo.y, (c & 4) ? k.patch.hi.z : k.patch.lo.z);
+            if (added[k.cell]) inFar = std::max(inFar, p.dot(d));
+            else holdingNear = std::min(holdingNear, p.dot(d));
+         }
+      }
+      if (!(holdingNear - inFar > 0.002f)) return; //(overlapping: it's carried across, not through)
+      const Plane plane{d, (inFar + holdingNear) * 0.5f};
+      const auto [under, over] = cells[i].split(plane);
+      if (under.empty() || over.empty()) return;
+      for (const Polygon& face : under.faces()) {
+         bool on = true;
+         for (const V3& v : face) on = on && std::abs(plane.distance(v)) < 1e-4f;
+         if (!on) continue;
+         const CellJoint through = jointOf(face, d, i);
+         if (!(through.area > 0)) return;
+         checkSection({&through}, {i}, f, moment, (int)i, plane);
+         return;
+      }
+   };
+   std::vector<const CellJoint*> section;
+   std::vector<uint32_t> owner;
+   for (uint32_t i : order) {
+      added[i] = 1;
+      parent[i] = i;
+      Part& own = parts[i];
+      own.force = force[i];
+      own.moment = moment[i];
+      own.held = i < supported.size() && supported[i];
+      for (uint32_t j = 0; j < joints[i].size(); j++) {
+         const uint32_t other = joints[i][j].cell;
+         if (!added[other]) own.cut.push_back({i, j});
+      }
+      // what hangs on it alone (the parts already taken it joins, held by nothing else: a panel on the strand it hangs
+      // from), to check it carries it through itself. (A part held by others too carries its moment as forces at each,
+      // and its share through this one isn't known here: not checked.)
+      V3 hungForce, hungMoment;
+      for (const CellJoint& k : joints[i]) {
+         if (!added[k.cell] || k.cell == i) continue;
+         const uint32_t b = root(k.cell);
+         bool seen = false;
+         for (const CellJoint& o : joints[i]) {
+            if (&o == &k) break;
+            if (o.cell != i && added[o.cell] && root(o.cell) == b) {seen = true; break;}
+         }
+         if (seen || parts[b].held) continue;
+         bool alone = true;
+         for (const auto& [cell, j] : parts[b].cut) {
+            const uint32_t to = joints[cell][j].cell;
+            if (to != i && !added[to]) {alone = false; break;}
+         }
+         if (!alone) continue;
+         hungForce += parts[b].force;
+         hungMoment += parts[b].moment;
+      }
+      checkWithin(i, hungForce, hungMoment);
+      uint32_t r = i;
+      for (const CellJoint& k : joints[i]) {
+         if (!added[k.cell]) continue;
+         uint32_t a = r, b = root(k.cell);
+         if (a == b) continue;
+         if (parts[a].cut.size() < parts[b].cut.size()) std::swap(a, b);
+         Part& into = parts[a];
+         Part& from = parts[b];
+         into.force += from.force;
+         into.moment += from.moment;
+         into.held |= from.held;
+         into.cut.insert(into.cut.end(), from.cut.begin(), from.cut.end());
+         from.cut = {};
+         parent[b] = a;
+         r = a;
+      }
+      Part& part = parts[r];
+      // what's still cut (to cells not yet taken: nearer)
+      std::erase_if(part.cut, [&](const std::pair<uint32_t, uint32_t>& e){return added[joints[e.first][e.second].cell];});
+      if (part.held || part.cut.empty()) continue;
+      section.clear();
+      owner.clear();
+      for (const auto& [cell, j] : part.cut) {
+         section.push_back(&joints[cell][j]);
+         owner.push_back(cell);
+      }
+      checkSection(section, owner, part.force, part.moment, -1);
+   }
+   // (a joint can be over in more than one cut: once each)
+   std::sort(out.overloaded.begin(), out.overloaded.end(), [](const Overload& a, const Overload& b){
+      return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.within != b.within ? a.within : a.ratio > b.ratio;
+   });
+   out.overloaded.erase(std::unique(out.overloaded.begin(), out.overloaded.end(), [](const Overload& a, const Overload& b){
+      return a.a == b.a && a.b == b.b && a.within == b.within;
+   }), out.overloaded.end());
+   return out;
 }

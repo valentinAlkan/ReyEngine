@@ -53,4 +53,46 @@ namespace ReyEngine::Physics3D {
                                                        const std::vector<std::vector<uint32_t>>& anchored, const SupportSettings& settings = {},
                                                        const std::vector<RestingOn>& resting = {},
                                                        const std::vector<CellJoin>& joins = {});
+
+   /// how strong a material is (pascals): pulled apart (and bent), squeezed, sheared
+   struct Strength {
+      float tensile = 20e6f;
+      float compressive = 40e6f;
+      float shear = 10e6f;
+   };
+   /// a force on a solid, at a point (newtons: a kick, say)
+   struct PointLoad {
+      V3 at, force;
+   };
+   /// a joint carrying more than it can: cells a (passing the load) and b of the solid, and how much more (its stress over
+   /// its strength, the worst way it's loaded)
+   struct Overload {
+      uint32_t a, b;
+      float ratio;
+      /// (a cell's own section, between where what hangs on it comes in and where it's held: a == b, and where)
+      bool within = false;
+      Plane section{};
+   };
+   struct StressResult {
+      std::vector<Overload> overloaded;
+      float worst = 0; //the most any joint was loaded, over its strength
+   };
+
+   /// How loaded a joint is (its stress over its strength, the worst way: 1 is as much as it can take) by a force through
+   /// it, acting through a point (as stress has it: squeezed, pulled and bent, sheared)
+   [[nodiscard]] float jointLoad(const CellJoint& joint, const V3& force, const V3& through, const Strength& strength);
+
+   /// What a solid's joints carry, and which carry more than they can. Its supported cells (anchored, glued to what holds
+   /// them, resting on something) are held. The rest is cut by how far each cell is from a support (by the shortest way
+   /// along the joints, centre to centre): each part of what's further than a cell (taken in turn, from the furthest
+   /// in) is held up only by its joints to what's nearer, which carry its whole load (its weight, density times volume
+   /// at each cell's centroid, and the point loads on it) together, as one section: squeezed or pulled over their area,
+   /// sheared across it, and bent (the load's moment about the section's middle, over its second moment of area) more
+   /// the further out each is. Each is checked where it's worst against strength. And a cell carries what hangs on it
+   /// through itself: where the joints it's loaded by and those it's held by lie apart, its own section between them
+   /// (a strip, say, a strand of it left between cuts) is checked as a joint is (`within`: crack it there with
+   /// crackThrough). Cells held by nothing carry nothing here (they fall).
+   [[nodiscard]] StressResult stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
+                                     const Strength& strength, const std::vector<PointLoad>& loads = {},
+                                     const V3& gravity = V3(0, -9.81f, 0));
 }

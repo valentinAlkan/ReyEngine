@@ -27,6 +27,34 @@ namespace ReyEngine::Physics3D {
       bool collapsed = false;                 //it was broken into more pieces than it can be: all of it crumbled
    };
 
+   /// Two cells of a solid glued together, as one of them has it: the other, and where their faces lie against each other
+   struct CellJoint;
+   /// a patch (a convex polygon) as a joint: its area, middle and second moments, facing normal, to cell
+   [[nodiscard]] CellJoint jointOf(const Polygon& patch, const V3& normal, uint32_t cell = 0);
+   struct CellJoint {
+      uint32_t cell;  //the other
+      float area;     //square metres
+      V3 at;          //the middle of where they touch
+      V3 normal;      //out of this cell, into the other
+      Aabb patch;     //where they touch
+      /// the patch's second moment of area about its middle (the integral of r r^T over it, r from at): its diagonal
+      /// (xx, yy, zz) and the rest (xy, xz, yz). How stiff it is bent about an axis u in it: v^T J v, v = normal x u.
+      V3 secondDiagonal, secondOff;
+      /// its second moment of area about an axis through its middle (a unit vector in its plane)
+      [[nodiscard]] float secondMoment(const V3& axis) const {
+         const V3 v = normal.cross(axis);
+         return v.x * v.x * secondDiagonal.x + v.y * v.y * secondDiagonal.y + v.z * v.z * secondDiagonal.z
+              + 2 * (v.x * v.y * secondOff.x + v.x * v.z * secondOff.y + v.y * v.z * secondOff.z);
+      }
+   };
+
+   /// A crack: where cells were glued, and aren't any more (overloaded). Faces lying against each other on its plane, in
+   /// its patch, don't glue cells together, whatever's carved after, and cells either side aren't merged.
+   struct Crack {
+      Plane plane;
+      Aabb patch;
+   };
+
    /// A solid that can be broken (a wall, a pillar, a fallen lump of either): convex cells, glued where they meet. A carve
    /// cuts what it takes out of each cell it meets, exactly, and the cells it leaves are merged back wherever they're
    /// convex together. Its surface is its cells' faces, but where one lies against another. Pieces it's broken into
@@ -48,12 +76,17 @@ namespace ReyEngine::Physics3D {
          size_t maxCells = DEFAULT_MAX_CELLS;
          float minVolume = DEFAULT_MIN_VOLUME;
          float minThickness = DEFAULT_MIN_THICKNESS;
+         /// which way is up, if it matters (zero: it doesn't): what's left of a cell undercut (carved at its foot) is
+         /// split along the carve's levellest faces first, so it stands in slabs on what holds it up, and what it stands on narrowed is a joint
+         /// of its own (its load through it), not the foot of a tall strip; unless that leaves anything to crumble
+         /// (too small or thin): then as the carve's faces come
+         V3 up{};
       };
       explicit DestructibleSolid3D(ConvexPolyhedron solid, size_t maxCells = DEFAULT_MAX_CELLS);
       DestructibleSolid3D(ConvexPolyhedron solid, const Limits& limits);
       /// From cells (as taken from another), and the planes of its faces as it was made (what isn't on one is broken).
       DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, size_t maxCells = DEFAULT_MAX_CELLS);
-      DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, const Limits& limits);
+      DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, std::vector<Plane> madeFaces, const Limits& limits, std::vector<Crack> cracks = {});
       [[nodiscard]] const Limits& getLimits() const {return _limits;}
 
       /// Carve a convex piece out: what it did, or none if it took nothing (it missed, or only met holes).
@@ -67,6 +100,15 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] const std::vector<ConvexPolyhedron>& getCells() const {return _cells;}
       /// the cells each cell's glued to (where their faces lie against each other), by index
       [[nodiscard]] const std::vector<std::vector<uint32_t>>& getNeighbours() const {return _neighbours;}
+      /// the same, with where each pair touches (in the same order)
+      [[nodiscard]] const std::vector<std::vector<CellJoint>>& getJoints() const {return _joints;}
+      /// Two cells glued together cracked apart: they don't hold together any more, there (nor do cells made from them,
+      /// later, lying together there). False if they weren't glued.
+      bool crack(uint32_t a, uint32_t b);
+      /// A cell cracked through itself, along a plane: it's two, not holding together there (the first keeps its
+      /// index, the other's put last). False if the plane doesn't cross it.
+      bool crackThrough(uint32_t cell, const Plane& plane);
+      [[nodiscard]] const std::vector<Crack>& getCracks() const {return _cracks;}
       /// the cells, in groups that hold together, each in order, the groups by their first
       [[nodiscard]] std::vector<std::vector<size_t>> components() const;
       [[nodiscard]] const std::vector<Plane>& getMadeFaces() const {return _madeFaces;}
@@ -82,25 +124,41 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::vector<Triangle> getTriangles() const;
       /// how many times it's changed (so what's drawn of it can tell when to redo it)
       [[nodiscard]] uint32_t getRevision() const {return _revision;}
-      /// made another (put back as it was made, say): its revision still goes up, so what's drawn of it is redone
-      void become(DestructibleSolid3D other){const uint32_t revision = _revision; *this = std::move(other); _revision = revision + 1;}
+      /// how many times its cells have changed (not counting cracks, which leave them as they are: what's worked out
+      /// from their shapes alone, as what they lie against, still holds)
+      [[nodiscard]] uint32_t getShapeRevision() const {return _shapeRevision;}
+      /// made another (put back as it was made, say): its revisions still go up, so what's drawn of it is redone
+      void become(DestructibleSolid3D other){
+         const uint32_t revision = _revision, shape = _shapeRevision;
+         *this = std::move(other);
+         _revision = std::max(revision, _revision) + 1;
+         _shapeRevision = std::max(shape, _shapeRevision) + 1;
+      }
       /// whether p is in what's left of it
       [[nodiscard]] bool contains(const V3& p) const;
    private:
       static constexpr uint32_t NEW = UINT32_MAX;
       /// merge cells back together where they're convex together (new ones with any), keeping track of which they were
+      /// what's left of a cell with a piece carved out (as Limits::up says)
+      [[nodiscard]] std::vector<ConvexPolyhedron> leftOf(const ConvexPolyhedron& cell, const ConvexPolyhedron& piece) const;
       void merge(std::vector<uint32_t>& was, Aabb& changed);
       /// Works out its surface and what touches what, after its cells changed: was says which cell each was before (NEW
       /// for new ones), and only those in or touching the changed box are worked out again.
       void update(const std::vector<uint32_t>& was, const Aabb& changed);
       /// one cell's part of the surface (its faces not against another's) and the cells it's glued to
-      void work(size_t cell, std::vector<uint32_t>& neighbours, std::vector<SurfaceTriangle>& surface) const;
+      void work(size_t cell, std::vector<CellJoint>& joints, std::vector<SurfaceTriangle>& surface) const;
+      /// whether faces lying against each other there (on plane, about at) are cracked apart
+      [[nodiscard]] bool cracked(const Plane& plane, const V3& at) const;
+      /// whether two cells lie against each other only across a crack (so mustn't be merged)
+      [[nodiscard]] bool acrossCrack(const ConvexPolyhedron& a, const ConvexPolyhedron& b) const;
       std::vector<ConvexPolyhedron> _cells;
       std::vector<Plane> _madeFaces;
       Limits _limits;
       std::vector<std::vector<uint32_t>> _neighbours;
+      std::vector<std::vector<CellJoint>> _joints;
+      std::vector<Crack> _cracks;
       std::vector<std::vector<SurfaceTriangle>> _cellSurface;
       std::vector<SurfaceTriangle> _surface;
-      uint32_t _revision = 0;
+      uint32_t _revision = 0, _shapeRevision = 0;
    };
 }

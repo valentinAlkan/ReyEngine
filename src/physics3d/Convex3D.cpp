@@ -320,12 +320,18 @@ ConvexPolyhedron ConvexPolyhedron::intersection(const ConvexPolyhedron& other) c
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-std::vector<ConvexPolyhedron> ConvexPolyhedron::minus(const ConvexPolyhedron& other) const {
+std::vector<ConvexPolyhedron> ConvexPolyhedron::minus(const ConvexPolyhedron& other, const V3& up) const {
    if (empty()) return {};
    if (other.empty() || !_bounds.overlaps(other._bounds)) return {*this};
    std::vector<ConvexPolyhedron> pieces;
    ConvexPolyhedron remaining = *this;
-   for (const Plane& p : other._planes) {
+   std::vector<Plane> planes = other._planes;
+   if (up.x != 0 || up.y != 0 || up.z != 0) {
+      std::stable_sort(planes.begin(), planes.end(), [&](const Plane& a, const Plane& b){
+         return std::abs(a.normal.dot(up)) > std::abs(b.normal.dot(up));
+      });
+   }
+   for (const Plane& p : planes) {
       auto [in, out] = remaining.split(p);
       if (!out.empty()) pieces.push_back(std::move(out));
       remaining = std::move(in);
@@ -404,20 +410,26 @@ void Physics3D::subtractCoplanar(const Polygon& polygon, const Polygon& other, c
 
 /////////////////////////////////////////////////////////////////////////////////////////
 float Physics3D::contactArea(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos) {
-   if (a.size() < 3 || b.size() < 3 || -planeA.normal.dot(planeB.normal) < minCos) return 0;
+   const Polygon contact = contactPolygon(a, planeA, b, planeB, gap, minCos);
+   return contact.empty() ? 0 : polygonArea(contact);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+Polygon Physics3D::contactPolygon(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos) {
+   if (a.size() < 3 || b.size() < 3 || -planeA.normal.dot(planeB.normal) < minCos) return {};
    Polygon remaining = b;
    // near a's plane...
    remaining = splitPolygon(remaining, {planeA.normal, planeA.offset + gap}).inside;
-   if (remaining.empty()) return 0;
+   if (remaining.empty()) return {};
    remaining = splitPolygon(remaining, {planeA.normal * -1.f, -(planeA.offset - gap)}).inside;
    // ...and over a
    std::vector<Plane> sides;
    sidePlanes(a, planeA.normal, sides);
    for (const Plane& p : sides) {
-      if (remaining.empty()) return 0;
+      if (remaining.empty()) return {};
       remaining = splitPolygon(remaining, p).inside;
    }
-   return remaining.empty() ? 0 : polygonArea(remaining);
+   return remaining;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

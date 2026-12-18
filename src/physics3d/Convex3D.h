@@ -77,7 +77,9 @@ namespace ReyEngine::Physics3D {
       /// the part inside another convex polyhedron too (their intersection)
       [[nodiscard]] ConvexPolyhedron intersection(const ConvexPolyhedron& other) const;
       /// the parts of it outside another: convex pieces, one for each of the other's planes it's partly in front of
-      [[nodiscard]] std::vector<ConvexPolyhedron> minus(const ConvexPolyhedron& other) const;
+      /// (Split off along the other's faces in turn; given up, the levellest faces first (those facing most nearly up or
+      /// down), so what's left stands in slabs on what's under them, not in strips side by side.)
+      [[nodiscard]] std::vector<ConvexPolyhedron> minus(const ConvexPolyhedron& other, const V3& up = {}) const;
    private:
       void addFace(const Plane& plane, Polygon face);
       void updateBounds();
@@ -99,6 +101,8 @@ namespace ReyEngine::Physics3D {
    /// How much of face b (on its plane) lies against face a: within gap of a's plane, over a, the two facing each other
    /// (normals opposite, no further from it than minCos allows). Its area, in square metres.
    [[nodiscard]] float contactArea(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos);
+   /// the same, the part of face b that lies against a (empty if none)
+   [[nodiscard]] Polygon contactPolygon(const Polygon& a, const Plane& planeA, const Polygon& b, const Plane& planeB, float gap, float minCos);
    /// How much of two solids' surfaces lie against each other (contactArea, over all their faces), only counting faces of
    /// a whose normal points up at least minUp (-1: any).
    [[nodiscard]] float touchingArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b, float gap, float minCos, float minUp = -1);
