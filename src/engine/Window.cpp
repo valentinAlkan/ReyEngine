@@ -7,6 +7,7 @@
 #include "TestServer.h"
 #include "Replay.h"
 #include "rlgl.h"
+#include "GpuTimer.h"
 
 using namespace std;
 using namespace ReyEngine;
@@ -303,6 +304,10 @@ void Window::exec(){
       bool render = !_replay || _replay->shouldRender();
       auto drawStart = FrameClock::now();
       if (render) {
+         if (!_gpuTimer) _gpuTimer = std::make_unique<Internal::GpuTimer>();
+         _gpuTimer->begin();
+      }
+      if (render) {
          //scoped so the destructor fires
          RenderContext renderContext(_canvas->_renderTarget);
          canvas->renderProcess(renderContext);
@@ -317,16 +322,19 @@ void Window::exec(){
          BeginBlendMode(BLEND_ALPHA);
          drawRenderTargetRect(_canvas->readRenderTarget(), rect, rect, Colors::none);
          EndBlendMode();
+         _gpuTimer->end(); //(before the swap: what's after it is waiting for the display)
          EndDrawing();
       } else {
          PollInputEvents();
       }
       auto frameEnd = FrameClock::now();
-      _frameTimes = {ms(frameStart, updateStart), ms(updateStart, drawStart), ms(drawStart, presentStart), ms(presentStart, frameEnd), ms(frameStart, frameEnd)};
+      _frameTimes = {ms(frameStart, updateStart), ms(updateStart, drawStart), ms(drawStart, presentStart), ms(presentStart, frameEnd), ms(frameStart, frameEnd),
+                     _gpuTimer ? _gpuTimer->getMilliseconds() : -1};
       _frameCounter++;
    } //next frame
 
    //window shutdowm
+   _gpuTimer.reset(); //(its queries let go while the GL context is still there)
    if (_replay) _replay->stop();
    auto lock = Application::getLock();
    _isClosing = true;

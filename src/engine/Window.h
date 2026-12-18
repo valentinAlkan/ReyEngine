@@ -10,6 +10,7 @@
 
 namespace ReyEngine{
    namespace Internal::Tree { struct Windowable;}
+   namespace Internal { class GpuTimer;}
    class Canvas;
    class Widget;
    class TestServer;
@@ -62,9 +63,11 @@ namespace ReyEngine{
       Replay& getReplay();
       /// how long each part of the last whole frame took, in milliseconds: taking in input (and a replay's or test's),
       /// updating (processing, easings, deferred calls), drawing the scene, and putting it on the window, which includes
-      /// waiting for vsync or the frame rate cap
+      /// waiting for vsync or the frame rate cap. And gpu: how long the GPU took to draw a frame and put it on the window
+      /// (from GL timestamps: a frame a few before, as its result is back; negative till one is, or if the driver can't
+      /// time)
       struct FrameTimes {
-         double input = 0, update = 0, draw = 0, present = 0, total = 0;
+         double input = 0, update = 0, draw = 0, present = 0, total = 0, gpu = -1;
       };
       [[nodiscard]] const FrameTimes& getFrameTimes() const {return _frameTimes;}
       /// physics steps a second (see Processable::_physics_process). 120 unless set.
@@ -94,6 +97,7 @@ namespace ReyEngine{
       std::unique_ptr<TestServer> _testServer;
       std::unique_ptr<Replay> _replay;
       FrameTimes _frameTimes;
+      std::unique_ptr<Internal::GpuTimer> _gpuTimer;
       FixedStep _physicsClock;
 
       /////////////////////
