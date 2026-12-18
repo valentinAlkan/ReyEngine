@@ -2,6 +2,7 @@
 // Solids that can be broken: convex cells, carved exactly (flat faces, sharp edges) by cutting polygons with planes. Their
 // surface's triangles are what's collided with and what's drawn.
 #include "Convex3D.h"
+#include <utility>
 
 namespace ReyEngine::Physics3D {
    /// A triangle of a destructible's surface, and whether it's where it was broken (the inside of a hole, a fracture)
@@ -32,6 +33,12 @@ namespace ReyEngine::Physics3D {
    struct CellJoint;
    /// a patch (a convex polygon) as a joint: its area, middle and second moments, facing normal, to cell
    [[nodiscard]] CellJoint jointOf(const Polygon& patch, const V3& normal, uint32_t cell = 0);
+
+   /// A body's shape for so many cells (a piece come loose, say): as few convex parts as cover them closely, each at most
+   /// slack times the volume of the cells it covers, and at most so many of them (past that, a part covers what it must,
+   /// however loosely). Each cell lies within one of them. A slab cut into a hundred cells is one part; tested against the
+   /// level's triangles cell by cell, a big piece's contacts were most of a step.
+   [[nodiscard]] std::vector<ConvexPolyhedron> coarseParts(const std::vector<ConvexPolyhedron>& cells, size_t most = 8, float slack = 1.15f);
    struct CellJoint {
       uint32_t cell;  //the other
       float area;     //square metres
@@ -125,6 +132,11 @@ namespace ReyEngine::Physics3D {
 
       /// its surface now
       [[nodiscard]] const std::vector<SurfaceTriangle>& getSurface() const {return _surface;}
+      /// one cell's part of its surface
+      [[nodiscard]] const std::vector<SurfaceTriangle>& getCellSurface(size_t cell) const {return _cellSurface[cell];}
+      /// Where its surface may have changed since this was last asked: the boxes of cells worked out again (as they are
+      /// now) and of those gone (as they were). A collider made in parts redoes those parts only. Cleared as it's taken.
+      [[nodiscard]] std::vector<Aabb> takeChanged() {return std::exchange(_changed, {});}
       /// its surface's triangles, as a collider takes them
       [[nodiscard]] std::vector<Triangle> getTriangles() const;
       /// how many times it's changed (so what's drawn of it can tell when to redo it)
@@ -146,10 +158,10 @@ namespace ReyEngine::Physics3D {
       /// merge cells back together where they're convex together (new ones with any), keeping track of which they were
       /// what's left of a cell with a piece carved out (as Limits::up says)
       [[nodiscard]] std::vector<ConvexPolyhedron> leftOf(const ConvexPolyhedron& cell, const ConvexPolyhedron& piece) const;
-      void merge(std::vector<uint32_t>& was, Aabb& changed);
+      void merge(std::vector<uint32_t>& was);
       /// Works out its surface and what touches what, after its cells changed: was says which cell each was before (NEW
-      /// for new ones), and only those in or touching the changed box are worked out again.
-      void update(const std::vector<uint32_t>& was, const Aabb& changed);
+      /// for new ones); only the new, and those touching a cell gone, are worked out again.
+      void update(const std::vector<uint32_t>& was);
       /// one cell's part of the surface (its faces not against another's) and the cells it's glued to
       void work(size_t cell, std::vector<CellJoint>& joints, std::vector<SurfaceTriangle>& surface) const;
       /// whether faces lying against each other there (on plane, about at) are cracked apart
@@ -163,6 +175,8 @@ namespace ReyEngine::Physics3D {
       std::vector<std::vector<CellJoint>> _joints;
       std::vector<Crack> _cracks;
       std::vector<std::vector<SurfaceTriangle>> _cellSurface;
+      std::vector<Aabb> _cellBounds; //(each cell's box when last worked out: where the cells gone since were)
+      std::vector<Aabb> _changed;    //(see takeChanged)
       std::vector<SurfaceTriangle> _surface;
       uint32_t _revision = 0, _shapeRevision = 0;
    };

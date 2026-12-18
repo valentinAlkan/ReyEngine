@@ -198,6 +198,87 @@ int main(){
       }
       CHECK(collapsed && wall.empty() && wall.getSurface().empty());
    }
+   {  // a body's shape for its cells (coarseParts): a slab cut into many is one part, as big as the slab; an L of them two
+      // or more, each close to what it covers; every cell's corners within a part; never more than asked
+      const auto covered = [](const std::vector<ConvexPolyhedron>& cells, const std::vector<ConvexPolyhedron>& parts){
+         for (const auto& cell : cells) for (const Polygon& f : cell.faces()) for (const V3& v : f) {
+            if (!std::any_of(parts.begin(), parts.end(), [&v](const ConvexPolyhedron& p){return p.contains(v, -1e-3f);})) return false;
+         }
+         return true;
+      };
+      std::vector<ConvexPolyhedron> slab;
+      for (int i = 0; i < 10; i++) for (int j = 0; j < 10; j++) slab.push_back(ConvexPolyhedron::box({-0.9f + 0.2f * (float)i, -0.9f + 0.2f * (float)j, 0}, {0.1f, 0.1f, 0.05f}));
+      const auto one = coarseParts(slab);
+      CHECK(one.size() == 1 && near(one[0].volume(), 0.4f, 1e-3) && covered(slab, one));
+      std::vector<ConvexPolyhedron> ell;
+      for (int i = 0; i < 10; i++) ell.push_back(ConvexPolyhedron::box({0.1f + 0.2f * (float)i, 0.1f, 0}, {0.1f, 0.1f, 0.05f}));
+      for (int j = 1; j < 10; j++) ell.push_back(ConvexPolyhedron::box({0.1f, 0.1f + 0.2f * (float)j, 0}, {0.1f, 0.1f, 0.05f}));
+      const auto parts = coarseParts(ell);
+      float cellsVolume = 0, partsVolume = 0;
+      for (const auto& c : ell) cellsVolume += c.volume();
+      for (const auto& p : parts) partsVolume += p.volume();
+      std::printf("   an L of 19 cells: %zu parts, %.0f%% of its volume\n", parts.size(), 100 * partsVolume / cellsVolume);
+      CHECK(parts.size() >= 2 && parts.size() <= 8 && partsVolume < 1.2f * cellsVolume && covered(ell, parts));
+      const auto few = coarseParts(ell, 1); //(one at most: the box round all of it)
+      CHECK(few.size() == 1 && covered(ell, few));
+      // a wall's cells after carving (jagged lumps out of it, so not a box): within budget, all covered
+      DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}));
+      SplitMix64 rng(5);
+      for (int i = 0; i < 40; i++) wall.carve(jaggedLump(V3(rng.range(-3, 3), rng.range(0, 3), 0.3f), 0.3f, rng.next()));
+      const auto wallParts = coarseParts(wall.getCells());
+      std::printf("   a carved wall's %zu cells: %zu parts\n", wall.getCells().size(), wallParts.size());
+      CHECK(wallParts.size() <= 8 && covered(wall.getCells(), wallParts));
+   }
+   {  // what's worked out after each carve (only about what changed) is as if worked out afresh: the same joints, the
+      // same surface; through cuts, merges, crumbling, its smallest crumbled for the budget, and pieces taken
+      DestructibleSolid3D::Limits limits{60};
+      limits.crumbleSmallest = true;
+      limits.up = {0, 1, 0};
+      DestructibleSolid3D wall(ConvexPolyhedron::box({0, 1.5f, 0}, {3, 1.5f, 0.3f}), limits);
+      SplitMix64 rng(21);
+      bool same = true;
+      int checked = 0;
+      const auto surfaceArea = [](const DestructibleSolid3D& s){
+         double a = 0;
+         for (const auto& t : s.getSurface()) a += (t.triangle.b - t.triangle.a).cross(t.triangle.c - t.triangle.a).magnitude() * 0.5;
+         return a;
+      };
+      for (int i = 0; i < 120 && !wall.empty(); i++) {
+         const V3 at(rng.range(-3, 3), rng.range(0, 3), 0.3f);
+         if (i % 3 == 2) wall.carve(ConvexPolyhedron::box(at, {rng.range(0.3f, 2.f), 0.015f, 0.4f})); //(a kerf right through)
+         else wall.carve(jaggedLump(at, 0.3f, rng.next()));
+         if (i % 10 == 9) {
+            auto parts = wall.components();
+            if (parts.size() > 1) wall.take(parts.back());
+         }
+         const auto alike = [&surfaceArea](const DestructibleSolid3D& p, const DestructibleSolid3D& q, const V3& moved){
+            const auto& a = p.getJoints();
+            const auto& b = q.getJoints();
+            bool ok = a.size() == b.size() && p.getSurface().size() == q.getSurface().size() && std::abs(surfaceArea(p) - surfaceArea(q)) < 1e-4 * (1 + surfaceArea(q));
+            for (size_t k = 0; ok && k < a.size(); k++) {
+               ok = a[k].size() == b[k].size();
+               for (size_t m = 0; ok && m < a[k].size(); m++) {
+                  ok = a[k][m].cell == b[k][m].cell && std::abs(a[k][m].area - b[k][m].area) < 1e-5f + 1e-3f * b[k][m].area
+                    && (a[k][m].at + moved - b[k][m].at).magnitude() < 1e-3f;
+               }
+            }
+            return ok;
+         };
+         const DestructibleSolid3D fresh(wall.getCells(), wall.getMadeFaces(), limits); //(no cracks: carving makes none)
+         bool ok = alike(wall, fresh, {});
+         if (i % 10 == 0) {
+            // moved (as a piece is into its body's frame): what's worked out moves with it, as if worked out afresh there
+            const V3 by(1.5f, -2.25f, 0.75f);
+            const DestructibleSolid3D moved = wall.transformed(Mat3(), by);
+            ok &= alike(fresh.transformed(Mat3(), by), DestructibleSolid3D(moved.getCells(), moved.getMadeFaces(), limits), {});
+         }
+         if (!ok) std::printf("   carve %d: worked out after it, not as afresh (%zu cells)\n", i, wall.getCells().size());
+         same &= ok;
+         checked++;
+      }
+      std::printf("   %d carves, each worked out as afresh: %s\n", checked, same ? "yes" : "no");
+      CHECK(same && checked > 50);
+   }
    {  // ...or, crumbling its smallest: it keeps within the budget, standing, its biggest cells kept, the smallest gone
       DestructibleSolid3D::Limits limits{12};
       limits.crumbleSmallest = true;

@@ -82,7 +82,7 @@ DestructibleSolid3D::DestructibleSolid3D(ConvexPolyhedron solid, const Limits& l
 , _limits(limits)
 {
    if (!solid.empty()) _cells.push_back(std::move(solid));
-   update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
+   update(std::vector<uint32_t>(_cells.size(), NEW));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -97,7 +97,7 @@ DestructibleSolid3D::DestructibleSolid3D(std::vector<ConvexPolyhedron> cells, st
 , _cracks(std::move(cracks))
 {
    std::erase_if(_cells, [](const ConvexPolyhedron& c){return c.empty();});
-   update(std::vector<uint32_t>(_cells.size(), NEW), bounds());
+   update(std::vector<uint32_t>(_cells.size(), NEW));
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -109,7 +109,6 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
    CarveResult result;
    std::vector<uint32_t> was(_cells.size());
    for (size_t i = 0; i < _cells.size(); i++) was[i] = (uint32_t)i;
-   Aabb changed;
    for (const ConvexPolyhedron& piece : pieces) {
       if (piece.empty()) continue;
       std::vector<ConvexPolyhedron> cells, cut;
@@ -121,7 +120,6 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
             kept.push_back(was[i]);
             continue;
          }
-         changed.add(_cells[i].bounds());
          for (auto& left : leftOf(_cells[i], piece)) cut.push_back(std::move(left));
          result.removed.push_back(std::move(in));
       }
@@ -133,7 +131,7 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
       was = std::move(kept);
    }
    if (result.removed.empty()) return {};
-   merge(was, changed);
+   merge(was);
    // what's too small or thin to stand crumbles
    std::vector<ConvexPolyhedron> standing;
    std::vector<uint32_t> standingWas;
@@ -163,7 +161,6 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
       std::vector<uint32_t> keptWas;
       for (size_t i = 0; i < _cells.size(); i++) {
          if (crumble[i]) {
-            changed.add(_cells[i].bounds());
             result.crumbled.push_back(std::move(_cells[i]));
             result.trimmed++;
             continue;
@@ -181,7 +178,7 @@ std::optional<CarveResult> DestructibleSolid3D::carve(const std::vector<ConvexPo
       _cells.clear();
       standingWas.clear();
    }
-   update(standingWas, changed);
+   update(standingWas);
    return result;
 }
 
@@ -206,7 +203,7 @@ std::vector<ConvexPolyhedron> DestructibleSolid3D::leftOf(const ConvexPolyhedron
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void DestructibleSolid3D::merge(std::vector<uint32_t>& was, Aabb& changed) {
+void DestructibleSolid3D::merge(std::vector<uint32_t>& was) {
    // each new cell tried against every other near it; a pair convex together made one, which is new and tried in turn
    std::vector<char> gone(_cells.size(), 0);
    std::vector<size_t> work;
@@ -223,7 +220,6 @@ void DestructibleSolid3D::merge(std::vector<uint32_t>& was, Aabb& changed) {
          auto both = _cells[i].mergedWith(_cells[j]);
          if (!both) continue;
          gone[i] = gone[j] = 1;
-         changed.add(_cells[j].bounds());
          _cells.push_back(std::move(*both));
          was.push_back(NEW);
          gone.push_back(0);
@@ -246,12 +242,10 @@ void DestructibleSolid3D::merge(std::vector<uint32_t>& was, Aabb& changed) {
 std::vector<ConvexPolyhedron> DestructibleSolid3D::take(const std::vector<size_t>& cells) {
    std::vector<ConvexPolyhedron> out;
    std::vector<char> taken(_cells.size(), 0);
-   Aabb changed;
    for (size_t i : cells) {
       if (i >= _cells.size() || taken[i]) continue;
       taken[i] = 1;
       out.push_back(_cells[i]);
-      changed.add(_cells[i].bounds());
    }
    if (out.empty()) return out;
    std::vector<ConvexPolyhedron> left;
@@ -269,7 +263,7 @@ std::vector<ConvexPolyhedron> DestructibleSolid3D::take(const std::vector<size_t
       for (const auto& cell : _cells) if (cell.bounds().overlaps(patch) && ++by == 2) return false;
       return true;
    });
-   update(was, changed);
+   update(was);
    return out;
 }
 
@@ -290,8 +284,10 @@ void DestructibleSolid3D::work(size_t i, std::vector<CellJoint>& joints, std::ve
    for (size_t f = 0; f < cell.faces().size(); f++) {
       const Plane& plane = cell.planes()[f];
       exposed.assign(1, cell.faces()[f]);
+      const Aabb faceBox = polygonBounds(cell.faces()[f]).grown(PLANE_EPSILON * 4); //(a cell not near the face itself can't touch it)
       for (size_t j : close) {
          const ConvexPolyhedron& other = _cells[j];
+         if (!faceBox.overlaps(other.bounds())) continue;
          for (size_t g = 0; g < other.faces().size() && !exposed.empty(); g++) {
             if (!backToBack(plane, other.planes()[g])) continue;
             // glued where they lie against each other (enough of them, and not cracked apart there)
@@ -385,7 +381,6 @@ bool DestructibleSolid3D::crackThrough(uint32_t cell, const Plane& plane) {
       if (on) for (const V3& v : f) patch.add(v);
    }
    if (patch.empty()) return false;
-   const Aabb changed = _cells[cell].bounds();
    _cracks.push_back({plane, patch});
    _cells[cell] = std::move(under);
    _cells.push_back(std::move(over));
@@ -393,7 +388,7 @@ bool DestructibleSolid3D::crackThrough(uint32_t cell, const Plane& plane) {
    for (size_t i = 0; i < was.size(); i++) was[i] = (uint32_t)i;
    was[cell] = NEW;
    was.back() = NEW;
-   update(was, changed);
+   update(was);
    return true;
 }
 
@@ -440,7 +435,7 @@ bool DestructibleSolid3D::crack(uint32_t a, uint32_t b) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void DestructibleSolid3D::update(const std::vector<uint32_t>& was, const Aabb& changed) {
+void DestructibleSolid3D::update(const std::vector<uint32_t>& was) {
    _revision++;
    _shapeRevision++;
    const size_t n = _cells.size();
@@ -450,9 +445,24 @@ void DestructibleSolid3D::update(const std::vector<uint32_t>& was, const Aabb& c
    before = std::max(before, _joints.size());
    std::vector<uint32_t> now(before, NEW);
    for (size_t i = 0; i < n; i++) if (was[i] != NEW) now[was[i]] = (uint32_t)i;
-   const Aabb region = changed.grown(PLANE_EPSILON * 8);
+   // Worked out again: the new cells, and those kept that touch any cell gone (cut, merged, crumbled, taken, split).
+   // Exact: every new cell lies within cells gone, so a kept cell touching none of those touches only cells kept, as
+   // they were, and what it had worked out stands. (Boxes one by one: one box round them all is most of a wall once
+   // it's been cut about, its cells long slabs, and redoing all of it was most of a carve's time.)
+   std::vector<char> kept(before, 0);
+   for (uint32_t w : was) if (w != NEW && w < before) kept[w] = 1;
+   std::vector<Aabb> gone;
+   for (size_t o = 0; o < before && o < _cellBounds.size(); o++) {
+      if (kept[o]) continue;
+      gone.push_back(_cellBounds[o].grown(PLANE_EPSILON * 8));
+      _changed.push_back(_cellBounds[o]);
+   }
    std::vector<char> dirty(n);
-   for (size_t i = 0; i < n; i++) dirty[i] = was[i] == NEW || was[i] >= _joints.size() || _cells[i].bounds().overlaps(region);
+   for (size_t i = 0; i < n; i++) {
+      if (was[i] == NEW || was[i] >= _joints.size() || was[i] >= _cellBounds.size()) {dirty[i] = 1; continue;}
+      const Aabb box = _cells[i].bounds();
+      dirty[i] = std::any_of(gone.begin(), gone.end(), [&box](const Aabb& g){return g.overlaps(box);});
+   }
    std::vector<std::vector<CellJoint>> joints(n);
    std::vector<std::vector<SurfaceTriangle>> surfaces(n);
    for (size_t i = 0; i < n; i++) {
@@ -485,6 +495,11 @@ void DestructibleSolid3D::update(const std::vector<uint32_t>& was, const Aabb& c
    _joints = std::move(joints);
    _neighbours = std::move(neighbours);
    _cellSurface = std::move(surfaces);
+   _cellBounds.resize(n);
+   for (size_t i = 0; i < n; i++) {
+      _cellBounds[i] = _cells[i].bounds();
+      if (dirty[i]) _changed.push_back(_cellBounds[i]);
+   }
    _surface.clear();
    for (const auto& s : _cellSurface) _surface.insert(_surface.end(), s.begin(), s.end());
 }
@@ -526,6 +541,25 @@ Aabb DestructibleSolid3D::bounds() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 DestructibleSolid3D DestructibleSolid3D::transformed(const Mat3& rotation, const V3& translation) const {
+   if (rotation.r0 == V3(1, 0, 0) && rotation.r1 == V3(0, 1, 0) && rotation.r2 == V3(0, 0, 1)) {
+      // only moved: what's worked out of it moves with it (areas, normals and moments as they were), not worked out again
+      DestructibleSolid3D out = *this;
+      for (auto& cell : out._cells) cell = cell.transformed(rotation, translation);
+      for (Plane& p : out._madeFaces) p.offset += p.normal.dot(translation);
+      for (Crack& k : out._cracks) {
+         k.plane.offset += k.plane.normal.dot(translation);
+         k.patch = {k.patch.lo + translation, k.patch.hi + translation};
+      }
+      for (auto& joints : out._joints) for (CellJoint& j : joints) {
+         j.at += translation;
+         if (!j.patch.empty()) j.patch = {j.patch.lo + translation, j.patch.hi + translation};
+      }
+      for (auto& surface : out._cellSurface) for (SurfaceTriangle& t : surface) {t.triangle.a += translation; t.triangle.b += translation; t.triangle.c += translation;}
+      for (Aabb& b : out._cellBounds) b = {b.lo + translation, b.hi + translation};
+      out._surface.clear();
+      for (const auto& surface : out._cellSurface) out._surface.insert(out._surface.end(), surface.begin(), surface.end());
+      return out;
+   }
    std::vector<ConvexPolyhedron> cells;
    for (const auto& c : _cells) cells.push_back(c.transformed(rotation, translation));
    std::vector<Plane> made;
@@ -553,5 +587,72 @@ std::vector<Triangle> DestructibleSolid3D::getTriangles() const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool DestructibleSolid3D::contains(const V3& p) const {
-   return std::any_of(_cells.begin(), _cells.end(), [&p](const ConvexPolyhedron& c){return c.contains(p);});
+   return std::any_of(_cells.begin(), _cells.end(), [&p](const ConvexPolyhedron& c){return c.bounds().contains(p) && c.contains(p);});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<ConvexPolyhedron> Physics3D::coarseParts(const std::vector<ConvexPolyhedron>& cells, size_t most, float slack) {
+   std::vector<ConvexPolyhedron> parts;
+   if (cells.empty()) return parts;
+   most = std::max<size_t>(most, 1);
+   // what the cells' own faces bound, kept where every corner of them lies behind it: for a group of cells together
+   // making a convex shape (a slab cut up), that shape; for one that isn't, something bigger (which slack turns down)
+   const auto around = [&cells](const std::vector<size_t>& group){
+      std::vector<V3> corners;
+      Aabb box;
+      for (size_t i : group) for (const Polygon& f : cells[i].faces()) for (const V3& v : f) {corners.push_back(v); box.add(v);}
+      constexpr float GAP = 1e-4f;
+      std::vector<Plane> planes;
+      size_t lastOut = 0; //(the corner last found in front: likely in front of the next plane tried too)
+      for (size_t i : group) {
+         for (const Plane& p : cells[i].planes()) {
+            if (p.distance(corners[lastOut]) > GAP) continue;
+            bool behind = true;
+            for (size_t k = 0; k < corners.size(); k++) {
+               if (p.distance(corners[k]) > GAP) {behind = false; lastOut = k; break;}
+            }
+            if (!behind || std::any_of(planes.begin(), planes.end(), [&p](const Plane& q){return samePlane(p, q);})) continue;
+            planes.push_back(p);
+         }
+      }
+      return ConvexPolyhedron::fromPlanes(planes, box.grown(GAP * 4));
+   };
+   std::vector<std::vector<size_t>> open(1);
+   for (size_t i = 0; i < cells.size(); i++) open[0].push_back(i);
+   for (size_t next = 0; next < open.size(); next++) {
+      std::vector<size_t> group = std::move(open[next]);
+      if (group.size() == 1) {
+         parts.push_back(cells[group[0]]);
+         continue;
+      }
+      float volume = 0;
+      Aabb box;
+      for (size_t i : group) {volume += cells[i].volume(); box.add(cells[i].bounds());}
+      ConvexPolyhedron hull = around(group);
+      const size_t yetToCome = open.size() - next - 1;
+      const bool full = parts.size() + yetToCome + 2 > most; //(split, there'd be too many)
+      if (!hull.empty() && (hull.volume() <= slack * volume || full)) {
+         parts.push_back(std::move(hull));
+         continue;
+      }
+      if (full) { //(nothing bounds it: each cell its own, the budget or no)
+         for (size_t i : group) parts.push_back(cells[i]);
+         continue;
+      }
+      // in two across its longest side, by where the cells' middles are
+      const V3 size = box.hi - box.lo;
+      const int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+      std::vector<std::pair<float, size_t>> along;
+      for (size_t i : group) {
+         const V3 m = cells[i].centroid();
+         along.emplace_back(axis == 0 ? m.x : axis == 1 ? m.y : m.z, i);
+      }
+      std::sort(along.begin(), along.end());
+      const size_t half = along.size() / 2;
+      std::vector<size_t> a, b;
+      for (size_t k = 0; k < along.size(); k++) (k < half ? a : b).push_back(along[k].second);
+      open.push_back(std::move(a));
+      open.push_back(std::move(b));
+   }
+   return parts;
 }
