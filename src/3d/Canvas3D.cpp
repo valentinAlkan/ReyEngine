@@ -709,7 +709,14 @@ void Canvas3D::renderDeferred(RenderContext3D& context, std::vector<Deferred3D>&
    rlDrawRenderBatchActive(); //(what's batched so far was drawn writing depth)
    rlDisableDepthMask();
    for (const Deferred3D& d : deferred) {
-      BeginBlendMode(d.drawable->_blend == Blend3D::ADDITIVE ? BLEND_ADDITIVE : BLEND_ALPHA);
+      // Blended by its alpha, the scene's own alpha left whole: plain BLEND_ALPHA blends alpha too (a over a), so
+      // what's see-through left the frame part see-through where it was drawn, and the window's background showed
+      // through it (a dark mark drawn over a wall came out pale grey).
+      if (d.drawable->_blend == Blend3D::ADDITIVE) BeginBlendMode(BLEND_ADDITIVE);
+      else {
+         rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+         BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+      }
       context.push(d.transform); //(the stack's empty: this is where it was)
       d.drawable->render3DBegin(context);
       d.drawable->render3D(context);
