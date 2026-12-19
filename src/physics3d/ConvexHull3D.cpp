@@ -39,9 +39,19 @@ namespace {
       return m;
    }
 
+   /// Where contacts are worked out: kept from one to the next (each thread's own), so that making one allocates nothing.
+   struct Scratch {
+      std::vector<V3> reference, incident, clipped;
+      std::vector<ContactPoint> points;
+   };
+   Scratch& scratch(){
+      thread_local Scratch s;
+      return s;
+   }
+
    /// the polygon's points on the inside of a plane (side·p <= offset), the edges crossing it cut where they cross
-   std::vector<V3> clipPolygon(const std::vector<V3>& polygon, const V3& side, float offset){
-      std::vector<V3> out;
+   void clipPolygon(const std::vector<V3>& polygon, const V3& side, float offset, std::vector<V3>& out){
+      out.clear();
       for (size_t i = 0; i < polygon.size(); i++) {
          const V3& p = polygon[i];
          const V3& q = polygon[(i + 1) % polygon.size()];
@@ -49,26 +59,23 @@ namespace {
          if (dp <= 0) out.push_back(p);
          if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) out.push_back(p + (q - p) * (dp / (dp - dq)));
       }
-      return out;
    }
 
    /// the face's points, in order
-   std::vector<V3> facePolygon(const ConvexHull3D& h, const ConvexHull3D::Face& f){
-      std::vector<V3> out;
-      out.reserve(f.vertices.size());
+   void facePolygon(const ConvexHull3D& h, const ConvexHull3D::Face& f, std::vector<V3>& out){
+      out.clear();
       for (uint32_t i : f.vertices) out.push_back(h.vertices[i]);
-      return out;
    }
 
    /// the incident polygon clipped to within the reference face's edges (reference: counterclockwise about normal)
-   std::vector<V3> clipToFace(std::vector<V3> incident, const std::vector<V3>& reference, const V3& normal){
+   void clipToFace(std::vector<V3>& incident, const std::vector<V3>& reference, const V3& normal, std::vector<V3>& clipped){
       for (size_t i = 0; i < reference.size() && !incident.empty(); i++) {
          const V3& p = reference[i];
          const V3& q = reference[(i + 1) % reference.size()];
          const V3 side = (q - p).cross(normal);
-         incident = clipPolygon(incident, side, side.dot(p));
+         clipPolygon(incident, side, side.dot(p), clipped);
+         std::swap(incident, clipped);
       }
-      return incident;
    }
 
    /// at most four of the points, spread as wide as they go: the deepest, the one furthest from it, then those adding
@@ -101,12 +108,13 @@ namespace {
          const float spread = std::min({(p - p0).dot(p - p0), (p - p1).dot(p - p1), (p - p2).dot(p - p2)});
          if (spread > best) {best = spread; pick[3] = i;}
       }
-      std::vector<ContactPoint> kept;
+      std::array<ContactPoint, 4> kept;
+      size_t count = 0;
       for (size_t i = 0; i < 4; i++) {
          if (i == 3 && best < 0) break;
-         if (std::find(pick.begin(), pick.begin() + (long)i, pick[i]) == pick.begin() + (long)i) kept.push_back(points[pick[i]]);
+         if (std::find(pick.begin(), pick.begin() + (long)i, pick[i]) == pick.begin() + (long)i) kept[count++] = points[pick[i]];
       }
-      points = kept;
+      points.assign(kept.begin(), kept.begin() + (long)count);
    }
 
    ContactManifold toManifold(const V3& normal, std::vector<ContactPoint>& points){
@@ -117,18 +125,17 @@ namespace {
       return m;
    }
 
-   /// a reference face touching an incident polygon: the polygon clipped to the face, each of its points within margin
-   /// of the face's plane a contact
-   std::vector<ContactPoint> faceContacts(const std::vector<V3>& reference, const V3& normal, float offset, const std::vector<V3>& incident,
-                                          float margin, uint32_t featureBase){
-      std::vector<ContactPoint> out;
-      const auto clipped = clipToFace(incident, reference, normal);
-      for (size_t i = 0; i < clipped.size(); i++) {
-         const float s = normal.dot(clipped[i]) - offset;
+   /// the scratch's reference face touching its incident polygon: the polygon clipped to the face, each of its points
+   /// within margin of the face's plane a contact (the scratch's points)
+   void faceContacts(Scratch& scratch, const V3& normal, float offset, float margin, uint32_t featureBase){
+      scratch.points.clear();
+      clipToFace(scratch.incident, scratch.reference, normal, scratch.clipped);
+      for (size_t i = 0; i < scratch.incident.size(); i++) {
+         const V3& p = scratch.incident[i];
+         const float s = normal.dot(p) - offset;
          if (s > margin) continue;
-         out.push_back({clipped[i] - normal * (s / 2), s, featureBase + (uint32_t)i});
+         scratch.points.push_back({p - normal * (s / 2), s, featureBase + (uint32_t)i});
       }
-      return out;
    }
 
    struct FaceQuery {float separation = LOWEST; int face = -1;};
@@ -145,23 +152,40 @@ namespace {
 
    /// whether the arcs ab and cd (each between two face normals, on the sphere) cross: if so, the edges between those
    /// faces, one of each solid, make a face of their Minkowski difference, and their cross is an axis worth testing
-   bool isMinkowskiFace(const V3& a, const V3& b, const V3& c, const V3& d){
-      const V3 bxa = b.cross(a), dxc = d.cross(c);
-      const float cba = c.dot(bxa), dba = d.dot(bxa), adc = a.dot(dxc), bdc = b.dot(dxc);
-      return cba * dba < 0 && adc * bdc < 0 && cba * bdc > 0;
+   /// (bxa: b.cross(a), and dxc: d.cross(c), worked out beforehand, as each is the same for many pairs)
+   bool isMinkowskiFace(const V3& a, const V3& b, const V3& bxa, const V3& c, const V3& d, const V3& dxc){
+      const float cba = c.dot(bxa), dba = d.dot(bxa);
+      if (!(cba * dba < 0)) return false;
+      const float adc = a.dot(dxc), bdc = b.dot(dxc);
+      return adc * bdc < 0 && cba * bdc > 0;
+   }
+
+   /// an edge's arc, for the solid turned inside out: its two faces' normals the other way, and their cross
+   struct Arc {V3 c, d, dxc;};
+   /// each of a solid's edges' (kept till the next call on this thread)
+   const std::vector<Arc>& arcsOf(const ConvexHull3D& h){
+      thread_local std::vector<Arc> arcs;
+      arcs.clear();
+      for (const auto& e : h.edges) {
+         const V3 c = h.faces[e.left].normal * -1.f, d = h.faces[e.right].normal * -1.f;
+         arcs.push_back({c, d, d.cross(c)});
+      }
+      return arcs;
    }
 
    struct EdgeQuery {float separation = LOWEST; int edgeA = -1, edgeB = -1; V3 axis;};
    EdgeQuery queryEdges(const ConvexHull3D& a, const ConvexHull3D& b, const V3& centerA){
       EdgeQuery q;
+      const std::vector<Arc>& arcs = arcsOf(b);
       for (size_t i = 0; i < a.edges.size(); i++) {
          const auto& ea = a.edges[i];
          const V3 pa = a.vertices[ea.a], da = a.vertices[ea.b] - pa;
          const V3 na = a.faces[ea.left].normal, nb = a.faces[ea.right].normal;
+         const V3 nbxna = nb.cross(na);
          for (size_t j = 0; j < b.edges.size(); j++) {
             const auto& eb = b.edges[j];
-            const V3 nc = b.faces[eb.left].normal * -1.f, nd = b.faces[eb.right].normal * -1.f;
-            if (!isMinkowskiFace(na, nb, nc, nd)) continue;
+            const Arc& arc = arcs[j];
+            if (!isMinkowskiFace(na, nb, nbxna, arc.c, arc.d, arc.dxc)) continue;
             const V3 pb = b.vertices[eb.a], db = b.vertices[eb.b] - pb;
             V3 axis = da.cross(db);
             const float length = axis.magnitude();
@@ -305,6 +329,15 @@ ConvexHull3D ConvexHull3D::transformed(const Mat3& rotation, const V3& translati
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void ConvexHull3D::transformInto(ConvexHull3D& copy, const Mat3& rotation, const V3& translation) const {
+   for (size_t i = 0; i < vertices.size(); i++) copy.vertices[i] = rotation * vertices[i] + translation;
+   for (size_t i = 0; i < faces.size(); i++) {
+      copy.faces[i].normal = rotation * faces[i].normal;
+      copy.faces[i].offset = faces[i].offset + copy.faces[i].normal.dot(translation);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 Aabb ConvexHull3D::bounds() const {
    Aabb box;
    for (const V3& v : vertices) box.add(v);
@@ -366,7 +399,9 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const ConvexHull3D&
    if (ee.edgeA >= 0 && ee.separation > margin) return {};
 
    const float faceBest = std::max(fa.separation, fb.separation);
-   std::vector<ContactPoint> points;
+   Scratch& with = scratch();
+   std::vector<ContactPoint>& points = with.points;
+   points.clear();
    if (ee.edgeA >= 0 && ee.separation > faceBest + PREFER_FACE) {
       const auto& ea = a.edges[(size_t)ee.edgeA];
       const auto& eb = b.edges[(size_t)ee.edgeB];
@@ -386,7 +421,9 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const ConvexHull3D&
       if (d < least) {least = d; incident = i;}
    }
    const uint32_t base = ((onA ? 0u : 1u) << 30) | ((uint32_t)(onA ? fa.face : fb.face) << 20) | ((uint32_t)incident << 8);
-   points = faceContacts(facePolygon(ref, face), face.normal, face.offset, facePolygon(inc, inc.faces[incident]), margin, base);
+   facePolygon(ref, face, with.reference);
+   facePolygon(inc, inc.faces[incident], with.incident);
+   faceContacts(with, face.normal, face.offset, margin, base);
    if (points.empty()) return {};
    return toManifold(onA ? face.normal : face.normal * -1.f, points);
 }
@@ -398,7 +435,6 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const Triangle& t, 
    const V3 center = middle(s);
    if (n.dot(center) < offset) return {}; //behind it: it's one sided (and something there's already through)
    const std::array<V3, 3> corners{t.a, t.b, t.c};
-   const std::vector<V3> triangle{t.a, t.b, t.c};
 
    // the triangle's face
    const float faceSeparation = s.vertices[s.support(n * -1.f)].dot(n) - offset;
@@ -419,13 +455,16 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const Triangle& t, 
    int edgeT = -1, edgeS = -1;
    V3 edgeAxis;
    const V3 triangleMiddle = t.centroid();
+   const V3 back = n * -1.f;
+   const std::vector<Arc>& arcs = arcsOf(s);
    for (int i = 0; i < 3; i++) {
       const V3 p = corners[(size_t)i], d = corners[(size_t)(i + 1) % 3] - p;
       // the triangle's edge is between its front and its back, by way of its outward side: two quarter arcs
       const V3 out = d.cross(n).normalize().value_or(V3());
+      const V3 outxn = out.cross(n), backxout = back.cross(out);
       for (size_t j = 0; j < s.edges.size(); j++) {
-         const V3 nc = s.faces[s.edges[j].left].normal * -1.f, nd = s.faces[s.edges[j].right].normal * -1.f;
-         if (!isMinkowskiFace(n, out, nc, nd) && !isMinkowskiFace(out, n * -1.f, nc, nd)) continue;
+         const Arc& arc = arcs[j];
+         if (!isMinkowskiFace(n, out, outxn, arc.c, arc.d, arc.dxc) && !isMinkowskiFace(out, back, backxout, arc.c, arc.d, arc.dxc)) continue;
          const V3 q = s.vertices[s.edges[j].a], e = s.vertices[s.edges[j].b] - q;
          V3 axis = d.cross(e);
          const float length = axis.magnitude();
@@ -440,7 +479,9 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const Triangle& t, 
       }
    }
 
-   std::vector<ContactPoint> points;
+   Scratch& with = scratch();
+   std::vector<ContactPoint>& points = with.points;
+   points.clear();
    const float faceBest = std::max(faceSeparation, solidBest);
    if (edgeT >= 0 && edgeBest > faceBest + PREFER_FACE) {
       const auto& e = s.edges[(size_t)edgeS];
@@ -456,14 +497,18 @@ std::optional<ContactManifold> ReyEngine::Physics3D::collide(const Triangle& t, 
          const float d = s.faces[i].normal.dot(n);
          if (d < least) {least = d; incident = i;}
       }
-      points = faceContacts(triangle, n, offset, facePolygon(s, s.faces[incident]), margin, (uint32_t)incident << 8);
+      with.reference.assign(corners.begin(), corners.end());
+      facePolygon(s, s.faces[incident], with.incident);
+      faceContacts(with, n, offset, margin, (uint32_t)incident << 8);
       if (points.empty()) return {};
       return toManifold(n, points);
    }
    // a face of the solid against the triangle: pushed off along the solid's face, unless that only meets the triangle
    // away from its real edges, at a seam: there it's pushed off the triangle's face, as by the flat surface it's part of
    const auto& face = s.faces[(size_t)solidFace];
-   points = faceContacts(facePolygon(s, face), face.normal, face.offset, triangle, margin, (1u << 30) | ((uint32_t)solidFace << 20));
+   facePolygon(s, face, with.reference);
+   with.incident.assign(corners.begin(), corners.end());
+   faceContacts(with, face.normal, face.offset, margin, (1u << 30) | ((uint32_t)solidFace << 20));
    if (points.empty()) return {};
    V3 normal = face.normal * -1.f;
    bool nearActive = false;

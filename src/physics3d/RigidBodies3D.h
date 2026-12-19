@@ -89,6 +89,7 @@ namespace ReyEngine::Physics3D {
       Mat3 rotation;
       Mat3 invInertiaWorld = Mat3::zero();
       std::vector<ConvexHull3D> worldParts;
+      std::vector<Aabb> partBounds;    //each world part's
       Aabb bounds;
       /// the velocity of a point of it (in the world)
       [[nodiscard]] V3 velocityAt(const V3& point) const {return velocity + angularVelocity.cross(point - position);}

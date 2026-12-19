@@ -36,11 +36,13 @@ RigidBodies3D::RigidBodies3D(const PhysicsWorld3D* statics, const RigidSettings&
 void RigidBodies3D::refresh(RigidBody3D& body) const {
    body.rotation = body.orientation.matrix();
    body.invInertiaWorld = body.rotation * body.invInertia * body.rotation.transposed();
-   body.worldParts.resize(body.parts.size());
+   if (body.worldParts.size() != body.parts.size()) body.worldParts = body.parts;
+   body.partBounds.resize(body.parts.size());
    body.bounds = Aabb();
    for (size_t i = 0; i < body.parts.size(); i++) {
-      body.worldParts[i] = body.parts[i].transformed(body.rotation, body.position);
-      body.bounds.add(body.worldParts[i].bounds());
+      body.parts[i].transformInto(body.worldParts[i], body.rotation, body.position);
+      body.partBounds[i] = body.worldParts[i].bounds();
+      body.bounds.add(body.partBounds[i]);
    }
 }
 
@@ -529,7 +531,7 @@ void RigidBodies3D::findContacts(float dt) {
       bool touching = false;
       for (size_t pa = 0; pa < x.worldParts.size(); pa++) {
          for (size_t pb = 0; pb < y.worldParts.size(); pb++) {
-            if (!x.worldParts[pa].bounds().grown(reach).overlaps(y.worldParts[pb].bounds())) continue;
+            if (!x.partBounds[pa].grown(reach).overlaps(y.partBounds[pb])) continue;
             if (auto found = collide(x.worldParts[pa], y.worldParts[pb], reach)) {
                touching = true;
                addManifold({x.id, y.id, (uint32_t)pa, (uint32_t)pb, 0}, (int)pair.a, (int)pair.b, *found, dt);
@@ -554,7 +556,7 @@ void RigidBodies3D::findContacts(float dt) {
          const Triangle& triangle = _statics->triangle(t);
          const Aabb tb = triangle.bounds();
          for (size_t p = 0; p < b.worldParts.size(); p++) {
-            if (!b.worldParts[p].bounds().grown(reach).overlaps(tb)) continue;
+            if (!b.partBounds[p].grown(reach).overlaps(tb)) continue;
             if (auto found = collide(triangle, _statics->activeEdges(t), b.worldParts[p], reach)) {
                addManifold({NO_BODY, b.id, 0, (uint32_t)p, t}, -1, (int)i, *found, dt);
             }

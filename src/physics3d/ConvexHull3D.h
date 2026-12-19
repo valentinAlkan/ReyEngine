@@ -34,6 +34,9 @@ namespace ReyEngine::Physics3D {
 
       /// moved: turned by rotation, then moved by translation
       [[nodiscard]] ConvexHull3D transformed(const Mat3& rotation, const V3& translation) const;
+      /// The same, put into a copy of it made before (the same vertices, faces and edges, wherever they were): only what
+      /// moves is written, so nothing's allocated.
+      void transformInto(ConvexHull3D& copy, const Mat3& rotation, const V3& translation) const;
       [[nodiscard]] Aabb bounds() const;
       /// the vertex furthest along a direction
       [[nodiscard]] uint32_t support(const V3& direction) const;
