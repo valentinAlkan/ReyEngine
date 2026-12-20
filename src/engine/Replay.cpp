@@ -254,7 +254,8 @@ Size<float> Replay::beginFrame(const Size<float>& windowSize) {
       return windowSize;
    }
    if (!_playing) return windowSize;
-   if (holding()) {
+   _held = holding(); //(for all of this frame: run or held part way through one, it starts with the next)
+   if (_held) {
       Internal::frameDeltaOverridden = true;
       Internal::frameDeltaOverride = 0;
       return {(float)_state.size.x, (float)_state.size.y};
@@ -304,6 +305,12 @@ void Replay::input() {
       return;
    }
    if (!_playing) return;
+   // Grabbing the mouse (or letting it go) puts it in the middle of the window, and how far it's moved is counted from
+   // there. This window may not be the size the recorded one was (a screen too small for it, or a border): the middle
+   // is the recorded one's.
+   const auto now = GetMousePosition(), moved = GetMouseDelta();
+   const Pos<int> from((int)(now.x - moved.x), (int)(now.y - moved.y));
+   if (from != _state.mouse && from == Pos<int>(GetScreenWidth() / 2, GetScreenHeight() / 2)) SetMousePosition(_state.size.x / 2, _state.size.y / 2);
    // the real keys, before the recording's replace them: just pressed (down now, but not as last left)
    if (IsKeyPressed(KEY_F6)) faster();
    if (IsKeyPressed(KEY_F5)) slower();
@@ -313,7 +320,7 @@ void Replay::input() {
    }
    // what's typed for real is dropped: the recording's typing stands in for it
    InputManager::takeTypedChars();
-   if (holding()) {
+   if (_held) {
       apply(_state, {});
       return;
    }
@@ -349,7 +356,7 @@ void Replay::endFrame() {
       _frame++;
       return;
    }
-   if (!_playing || holding()) return;
+   if (!_playing || _held) return;
    for (auto& [name, value] : _frames[_frame].checks) _checked[name] = value;
    bool differs = false;
    for (auto& [name, check] : _checks) {

@@ -160,6 +160,7 @@ namespace ReyEngine {
       bool _finished = false;
       std::vector<Frame> _frames;
       std::optional<uint64_t> _holdAt;
+      bool _held = false; //this frame is, from its start to its end
       std::optional<uint64_t> _diverged; //the first frame a check differed on
       std::string _divergence;            //which, and how
       uint64_t _mismatches = 0; //frames where a check differed
