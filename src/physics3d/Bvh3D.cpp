@@ -52,7 +52,12 @@ uint32_t Bvh3D::buildNode(const std::vector<Aabb>& itemBounds, const std::vector
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Bvh3D::query(const Aabb& box, const std::function<void(uint32_t)>& each) const {
-   if (_nodes.empty()) return;
+   (void)any(box, [&each](uint32_t item){each(item); return false;});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool Bvh3D::any(const Aabb& box, const std::function<bool(uint32_t)>& is) const {
+   if (_nodes.empty()) return false;
    uint32_t stack[64];
    int top = 0;
    stack[top++] = 0;
@@ -62,13 +67,14 @@ void Bvh3D::query(const Aabb& box, const std::function<void(uint32_t)>& each) co
       if (!node.bounds.overlaps(box)) continue;
       if (node.count) {
          for (uint32_t i = node.first; i < node.first + node.count; i++) {
-            if (_itemBounds[_items[i]].overlaps(box)) each(_items[i]);
+            if (_itemBounds[_items[i]].overlaps(box) && is(_items[i])) return true;
          }
       } else {
          stack[top++] = node.first; //second child, after the first
          stack[top++] = n + 1;      //first child
       }
    }
+   return false;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

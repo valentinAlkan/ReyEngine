@@ -1,4 +1,5 @@
 #include "NavGrid3D.h"
+#include "Parallel.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -27,6 +28,20 @@ NavGrid3D::NavGrid3D(const PhysicsWorld3D& world, const NavSettings& settings)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+NavGrid3D::NavGrid3D(const PhysicsWorld3D& world, const Map& map)
+: _world(world)
+, _settings(map.settings)
+, _area(map.area)
+, _nx(map.nx)
+, _nz(map.nz)
+, _walkableY(ReyEngine::DMath::cos(map.settings.maxSlopeDegrees * 3.14159265f / 180))
+, _columns(map.columns)
+{
+   const Aabb area = _settings.bounds.empty() ? _world.bounds() : _settings.bounds;
+   if (!(area.lo == _area.lo) || !(area.hi == _area.hi)) rebuild();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void NavGrid3D::rebuild() {
    _area = _settings.bounds.empty() ? _world.bounds() : _settings.bounds;
    if (_area.empty()) {
@@ -38,7 +53,12 @@ void NavGrid3D::rebuild() {
    _nx = (size_t)std::max(1.f, std::ceil((_area.hi.x - _area.lo.x) / c));
    _nz = (size_t)std::max(1.f, std::ceil((_area.hi.z - _area.lo.z) / c));
    _columns.assign(_nx * _nz, Column{});
-   for (size_t z = 0; z < _nz; z++) for (size_t x = 0; x < _nx; x++) buildColumn(x, z);
+   // each row on its own, shared among the cores: a column only looks at the world (its trees made ready by bounds())
+   (void)_world.bounds();
+   parallelFor(_nz, [this](size_t z){
+      Scratch scratch;
+      for (size_t x = 0; x < _nx; x++) buildColumn(x, z, scratch);
+   });
 }
 
 void NavGrid3D::rebuild(const Aabb& region) {
@@ -59,21 +79,21 @@ void NavGrid3D::rebuild(const std::vector<Aabb>& regions) {
    }
    std::sort(columns.begin(), columns.end());
    columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
-   for (size_t k : columns) buildColumn(k % _nx, k / _nx);
+   Scratch scratch;
+   for (size_t k : columns) buildColumn(k % _nx, k / _nx, scratch);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void NavGrid3D::buildColumn(size_t x, size_t z) {
+void NavGrid3D::buildColumn(size_t x, size_t z, Scratch& scratch) {
    Column& col = _columns[z * _nx + x];
    col = Column{};
    const float c = _settings.cell;
    const float px = _area.lo.x + ((float)x + 0.5f) * c + NUDGE_X, pz = _area.lo.z + ((float)z + 0.5f) * c + NUDGE_Z;
    const float top = _area.hi.y + 1, bottom = _area.lo.y - 1;
    // every face the column's line crosses: its height, and whether it's going into a solid (going down) or out of one
-   std::vector<uint32_t> triangles;
+   auto& [triangles, crossings] = scratch;
    _world.trianglesIn(Aabb({px - 1e-3f, bottom, pz - 1e-3f}, {px + 1e-3f, top, pz + 1e-3f}), triangles, _settings.mask);
-   struct Crossing {float y; int into; bool flat;};
-   std::vector<Crossing> crossings;
+   crossings.clear();
    for (uint32_t t : triangles) {
       const Triangle& tri = _world.triangle(t);
       const auto along = rayTriangle({px, top, pz}, {0, -1, 0}, tri, top - bottom);

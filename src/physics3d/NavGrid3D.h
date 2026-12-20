@@ -31,6 +31,22 @@ namespace ReyEngine::Physics3D {
    public:
       static constexpr size_t MAX_FLOORS = 4;    //in a column
       NavGrid3D(const PhysicsWorld3D& world, const NavSettings& settings = {});
+
+      struct Column {
+         uint8_t count = 0;
+         std::array<float, MAX_FLOORS> y{};    //from the top
+      };
+      /// what a world mapped came out as, to map another just like it without working it all out again
+      struct Map {
+         NavSettings settings;
+         Aabb area;
+         size_t nx = 0, nz = 0;
+         std::vector<Column> columns;
+      };
+      [[nodiscard]] Map map() const {return {_settings, _area, _nx, _nz, _columns};}
+      /// A world the same as the one the map was of: its static colliders all the same, as it's for the caller to know (of
+      /// another size altogether, it's mapped afresh).
+      NavGrid3D(const PhysicsWorld3D& world, const Map& map);
       /// map it all again, or the columns within a region (where the world's changed), or within any of several (each
       /// column once, however many it's in)
       void rebuild();
@@ -58,11 +74,13 @@ namespace ReyEngine::Physics3D {
       /// either's off the grid or there's no way (searching no more than maxCells cells).
       [[nodiscard]] std::optional<std::vector<V3>> path(const V3& from, const V3& to, size_t maxCells = 40000) const;
    private:
-      struct Column {
-         uint8_t count = 0;
-         std::array<float, MAX_FLOORS> y{};    //from the top
+      /// what's used working a column out, kept from one to the next
+      struct Crossing {float y; int into; bool flat;};
+      struct Scratch {
+         std::vector<uint32_t> triangles;
+         std::vector<Crossing> crossings;
       };
-      void buildColumn(size_t x, size_t z);
+      void buildColumn(size_t x, size_t z, Scratch& scratch);
       [[nodiscard]] NavCell cellOf(size_t x, size_t z, size_t floor) const {return (NavCell)((z * _nx + x) * MAX_FLOORS + floor);}
       [[nodiscard]] float yOf(NavCell cell) const {return _columns[cell / MAX_FLOORS].y[cell % MAX_FLOORS];}
       [[nodiscard]] bool exists(NavCell cell) const {return cell != NO_CELL && cell / MAX_FLOORS < _columns.size() && cell % MAX_FLOORS < _columns[cell / MAX_FLOORS].count;}

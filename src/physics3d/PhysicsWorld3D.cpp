@@ -302,5 +302,14 @@ std::vector<WorldContact> PhysicsWorld3D::contacts(const Capsule& capsule, uint3
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool PhysicsWorld3D::overlaps(const Capsule& capsule, uint32_t mask) const {
-   return !contacts(capsule, mask).empty();
+   // (as contacts would find any, but only whether, so no further than the first)
+   rebuildIfNeeded();
+   const Aabb box = capsule.bounds();
+   return _tree.any(box, [&](uint32_t c){
+      const Collider& collider = _colliders[c];
+      if (!(collider.layers & mask)) return false;
+      return collider.tree.any(box, [&](uint32_t local){
+         return closestPointsSegmentTriangle(capsule.a, capsule.b, _triangles[collider.firstTriangle + local]).distanceSquared < capsule.radius * capsule.radius;
+      });
+   });
 }

@@ -85,6 +85,34 @@ int main(){
       CHECK(a && b && a->size() == b->size());
       if (a && b) for (size_t i = 0; i < a->size(); i++) CHECK((*a)[i] == (*b)[i]);
    }
+   {  // mapped again column by column (all of it a region), as all at once over the cores
+      NavGrid3D again(level.world);
+      again.rebuild(level.world.bounds());
+      CHECK(again.walkableFloors() == grid.walkableFloors());
+   }
+   {  // from its map, for another world just the same; for one of another size, mapped afresh
+      const NavGrid3D::Map map = grid.map();
+      Level same;
+      const NavGrid3D copy(same.world, map);
+      CHECK(copy.walkableFloors() == grid.walkableFloors());
+      const auto a = grid.path({6, 0, 4}, {-6, 0, -4}), b = copy.path({6, 0, 4}, {-6, 0, -4});
+      CHECK(a && b && *a == *b);
+      PhysicsWorld3D other;
+      other.addStaticBox(Aabb({-3, -1, -3}, {3, 0, 3}));
+      const NavGrid3D fresh(other), not_(other, map);
+      CHECK(not_.walkableFloors() == fresh.walkableFloors() && !fresh.walkableFloors().empty());
+   }
+   {  // whether a body overlaps anything (no further than the first found): whenever contacts finds one, and only then
+      int in = 0, out = 0;
+      for (int i = 0; i < 4000; i++) {
+         const V3 feet((float)(i % 41) * 0.5f - 10, (float)(i % 7) * 0.25f - 0.5f, (float)(i % 37) * 0.55f - 10);
+         const Capsule body{feet + V3(0, 0.4f, 0), feet + V3(0, 1.4f, 0), 0.4f};
+         const bool overlaps = level.world.overlaps(body);
+         CHECK(overlaps == !level.world.contacts(body).empty());
+         (overlaps ? in : out)++;
+      }
+      CHECK(in > 500 && out > 500);
+   }
    {  // the wall's right half knocked down and that bit remapped: now there's a straight way through
       level.world.remove(level.wallRight);
       grid.rebuild(Aabb({1, 0, -0.2f}, {10, 3, 0.2f}));

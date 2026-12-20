@@ -23,6 +23,8 @@ namespace ReyEngine::Physics3D {
 
       /// each item whose box overlaps this one
       void query(const Aabb& box, const std::function<void(uint32_t item)>& each) const;
+      /// whether is(item) for any item whose box overlaps this one: it looks no further once one is
+      [[nodiscard]] bool any(const Aabb& box, const std::function<bool(uint32_t item)>& is) const;
       /// Each item whose box a ray (origin + direction * t, for t from 0 to maxT) passes through, nearer boxes first. The
       /// visitor returns the t at which it hit the item, if it did, which then cuts the ray short: so it finds the nearest
       /// hit without testing much past it. Returns the nearest t any item returned.
