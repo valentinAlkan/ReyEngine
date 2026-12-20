@@ -25,7 +25,10 @@ namespace ReyEngine {
    /// How a node's drawing goes over what's behind it. Anything but OPAQUE is see-through: Canvas3D draws those after
    /// everything opaque, furthest first, without writing depth (so they hide nothing drawn after them, and what's
    /// behind them shows through), each blended by its alpha, or added (light: a flash, a glow).
-   enum class Blend3D {OPAQUE, ALPHA, ADDITIVE};
+   /// DECAL is for what lies flat on surfaces, one over another at the same height (stains): drawn after everything opaque
+   /// and before the rest, hidden by what's in front of it, but each thing it draws over whatever it's drawn already,
+   /// so they don't fight over which is on top.
+   enum class Blend3D {OPAQUE, ALPHA, ADDITIVE, DECAL};
 
    /// Triangles drawn straight to the screen, for what changes too often to be worth a mesh. Made by
    /// RenderContext3D::beginTriangles; vertices go in three to a triangle, in the context's current local space. All of

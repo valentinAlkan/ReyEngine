@@ -705,10 +705,31 @@ void Canvas3D::doRender3D(RenderContext3D& context, Internal::Drawable3D* drawab
 /////////////////////////////////////////////////////////////////////////////////////////
 void Canvas3D::renderDeferred(RenderContext3D& context, std::vector<Deferred3D>& deferred) {
    if (deferred.empty()) return;
-   std::stable_sort(deferred.begin(), deferred.end(), [](const Deferred3D& l, const Deferred3D& r){return l.far > r.far;});
+   std::stable_sort(deferred.begin(), deferred.end(), [](const Deferred3D& l, const Deferred3D& r){
+      const bool flat = l.drawable->_blend == Blend3D::DECAL, otherFlat = r.drawable->_blend == Blend3D::DECAL;
+      return flat != otherFlat ? flat : !flat && l.far > r.far; //(decals first, in the tree's order)
+   });
+   const auto firstOther = std::ranges::find_if(deferred, [](const Deferred3D& d){return d.drawable->_blend != Blend3D::DECAL;});
    rlDrawRenderBatchActive(); //(what's batched so far was drawn writing depth)
    rlDisableDepthMask();
-   for (const Deferred3D& d : deferred) {
+   auto draw = [&context](const Deferred3D& d){
+      context.push(d.transform); //(the stack's empty: this is where it was)
+      d.drawable->render3DBegin(context);
+      d.drawable->render3D(context);
+      d.drawable->render3DEnd(context);
+      context.pop();
+      rlDrawRenderBatchActive();
+   };
+   // decals: what they look like, each over the last; then their depth alone, so they hide what's under them from the rest
+   for (auto d = deferred.begin(); d != firstOther; ++d) draw(*d);
+   if (firstOther != deferred.begin()) {
+      rlEnableDepthMask();
+      rlColorMask(false, false, false, false);
+      for (auto d = deferred.begin(); d != firstOther; ++d) draw(*d);
+      rlColorMask(true, true, true, true);
+      rlDisableDepthMask();
+   }
+   for (const Deferred3D& d : std::ranges::subrange(firstOther, deferred.end())) {
       // Blended by its alpha, the scene's own alpha left whole: plain BLEND_ALPHA blends alpha too (a over a), so
       // what's see-through left the frame part see-through where it was drawn, and the window's background showed
       // through it (a dark mark drawn over a wall came out pale grey).
@@ -717,11 +738,7 @@ void Canvas3D::renderDeferred(RenderContext3D& context, std::vector<Deferred3D>&
          rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
          BeginBlendMode(BLEND_CUSTOM_SEPARATE);
       }
-      context.push(d.transform); //(the stack's empty: this is where it was)
-      d.drawable->render3DBegin(context);
-      d.drawable->render3D(context);
-      d.drawable->render3DEnd(context);
-      context.pop();
+      draw(d);
       EndBlendMode(); //(drawing what's batched, with it)
    }
    rlEnableDepthMask();
