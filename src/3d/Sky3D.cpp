@@ -4,6 +4,7 @@
 #include <mutex>
 #include <numbers>
 #include "Resources3D.h"
+#include "Parallel.h"
 #include "rlgl.h"
 
 using namespace ReyEngine;
@@ -81,7 +82,7 @@ std::vector<ColorRGBA> ReyEngine::paintSky(const SkyLook& look, int width, int h
    // which way the light comes across the clouds' layer (for their shading)
    const float sunFlat = std::sqrt(toSun.x * toSun.x + toSun.z * toSun.z);
    const float sunX = sunFlat > 1e-4f ? toSun.x / sunFlat : 0, sunZ = sunFlat > 1e-4f ? toSun.z / sunFlat : 0;
-   for (int row = 0; row < height; row++) {
+   parallelFor((size_t)std::max(0, height), [&](size_t row){
       const float v = ((float)row + 0.5f) / (float)height;
       for (int col = 0; col < width; col++) {
          const Vec3<float> d = skyDirection(((float)col + 0.5f) / (float)width, v);
@@ -117,9 +118,9 @@ std::vector<ColorRGBA> ReyEngine::paintSky(const SkyLook& look, int width, int h
             const float cosine = d.dot(toSun);
             if (cosine > edgeCos) c = mix(c, sun * 1.1f, smooth(edgeCos, sunCos, cosine));
          }
-         pixels[(size_t)row * (size_t)width + (size_t)col] = c.color();
+         pixels[row * (size_t)width + (size_t)col] = c.color();
       }
-   }
+   });
    return pixels;
 }
 
@@ -137,9 +138,15 @@ struct Sky3D::Picture {
 /////////////////////////////////////////////////////////////////////////////////////////
 void Sky3D::render3D(RenderContext3D& context) const {
    if (!_picture) {
-      // painted once for each look (and kept while a sky shows it)
-      static std::vector<std::weak_ptr<Picture>> painted;
-      for (const auto& weak : painted) if (auto p = weak.lock(); p && p->look == _look) _picture = p;
+      // painted once for each look, the last few looks' pictures kept (about 11 MB each) for the next sky of the look
+      constexpr size_t KEPT = 6;
+      static auto& painted = *new std::vector<std::shared_ptr<Picture>>; //(never freed: the window's gone before it could be)
+      for (auto it = painted.begin(); it != painted.end(); ++it) {
+         if ((*it)->look != _look) continue;
+         std::rotate(it, it + 1, painted.end()); //(the last used last)
+         _picture = painted.back();
+         break;
+      }
       if (!_picture) {
          auto picture = std::make_shared<Picture>();
          picture->look = _look;
@@ -169,7 +176,7 @@ void Sky3D::render3D(RenderContext3D& context) const {
          picture->mesh = ReyMesh::upload(data);
          picture->material = LoadMaterialDefault();
          picture->material.maps[MATERIAL_MAP_DIFFUSE].texture = picture->texture->getTexture();
-         painted.erase(std::remove_if(painted.begin(), painted.end(), [](const auto& w){return w.expired();}), painted.end());
+         if (painted.size() >= KEPT) painted.erase(painted.begin());
          painted.push_back(picture);
          _picture = picture;
       }
