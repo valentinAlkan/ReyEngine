@@ -72,6 +72,13 @@ void Window::setVsync(bool on) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void Window::setBorderlessFullscreen(bool on) {
+   if (on != isBorderlessFullscreen()) ToggleBorderlessWindowed();
+   // raylib makes it stay on top of every other window, even those switched to
+   if (on && IsWindowState(FLAG_WINDOW_TOPMOST)) ClearWindowState(FLAG_WINDOW_TOPMOST);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void Window::exec(){
    auto canvas = _root->ref<Canvas>();
    Size<float> size;

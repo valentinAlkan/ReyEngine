@@ -53,6 +53,10 @@ namespace ReyEngine{
       /// graphics driver can hold vsync on anyway, by the program's name (AMD's OpenGL driver for any sof.exe)
       void setVsync(bool on);
       [[nodiscard]] bool getVsync() const {return IsWindowState(FLAG_VSYNC_HINT);}
+      /// fill the monitor it's on, without a border, or go back to the window it was. An ordinary window still: another
+      /// program switched to comes in front of it.
+      void setBorderlessFullscreen(bool on);
+      [[nodiscard]] bool isBorderlessFullscreen() const {return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);}
       void setInternalLogLevel(int logLevel){SetTraceLogLevel(logLevel);}
       bool isClosing() const {return _isClosing;}
       /// let tests drive this window over a local socket (see TestServer). Debug only. Returns null if it can't
