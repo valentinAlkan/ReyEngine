@@ -73,7 +73,11 @@ namespace ReyEngine::Physics3D {
       /// empty if there's nothing (or only a sliver thinner than PLANE_EPSILON) on that side.
       [[nodiscard]] std::pair<ConvexPolyhedron, ConvexPolyhedron> split(const Plane& plane) const;
       /// the part behind a plane
-      [[nodiscard]] ConvexPolyhedron clipped(const Plane& plane) const {return split(plane).first;}
+      [[nodiscard]] ConvexPolyhedron clipped(const Plane& plane) const;
+      /// the same, cut where it is (only what's cut is written): whether anything's left
+      bool clip(const Plane& plane);
+      /// whether any of its corners are clearly behind a plane, and any clearly in front
+      [[nodiscard]] std::pair<bool, bool> sidesOf(const Plane& plane) const;
       /// the part inside another convex polyhedron too (their intersection)
       [[nodiscard]] ConvexPolyhedron intersection(const ConvexPolyhedron& other) const;
       /// the parts of it outside another: convex pieces, one for each of the other's planes it's partly in front of

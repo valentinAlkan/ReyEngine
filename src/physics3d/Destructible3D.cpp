@@ -449,13 +449,16 @@ bool DestructibleSolid3D::crack(uint32_t a, uint32_t b) {
 DestructibleSolid3D DestructibleSolid3D::part(const std::vector<size_t>& cells, std::vector<Crack> cracks) const {
    DestructibleSolid3D out(std::vector<ConvexPolyhedron>{}, _madeFaces, _limits, std::move(cracks));
    // (as this was worked out, then the rest gone)
-   out._joints = _joints;
-   out._touching = _touching;
-   out._cellSurface = _cellSurface;
+   out._joints.resize(_joints.size());
+   out._touching.resize(_touching.size());
+   out._cellSurface.resize(_cellSurface.size());
    out._cellBounds = _cellBounds;
    std::vector<uint32_t> was;
    for (size_t c : cells) {
       if (c >= _cells.size()) continue;
+      out._joints[c] = _joints[c];
+      out._touching[c] = _touching[c];
+      out._cellSurface[c] = _cellSurface[c];
       out._cells.push_back(_cells[c]);
       was.push_back((uint32_t)c);
    }

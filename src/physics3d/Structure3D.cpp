@@ -56,66 +56,84 @@ std::vector<std::vector<char>> ReyEngine::Physics3D::heldUpAnchored(const std::v
                                                             const std::vector<std::vector<uint32_t>>& anchored, const SupportSettings& s,
                                                             const std::vector<RestingOn>& resting,
                                                             const std::vector<CellJoin>& joins) {
-   std::vector<std::vector<char>> held(solids.size());
-   struct Ref {uint32_t solid, cell; float lo, hi;};
-   std::vector<Ref> all;
-   for (size_t i = 0; i < solids.size(); i++) {
-      held[i].assign(solids[i]->getCells().size(), 0);
-      for (size_t c = 0; c < solids[i]->getCells().size(); c++) {
-         const Aabb b = solids[i]->getCells()[c].bounds();
-         all.push_back({(uint32_t)i, (uint32_t)c, b.lo.x, b.hi.x});
-      }
-   }
-   auto cellOf = [&](const Ref& r) -> const ConvexPolyhedron& {return solids[r.solid]->getCells()[r.cell];};
-   // what rests on what, between solids: each cell's list of those resting on it
-   std::sort(all.begin(), all.end(), [](const Ref& a, const Ref& b){
-      return a.lo != b.lo ? a.lo < b.lo : a.solid != b.solid ? a.solid < b.solid : a.cell < b.cell;
-   });
-   std::vector<std::vector<std::vector<Ref>>> above(solids.size()), joined(solids.size()); //(joined: glued, both ways)
-   for (size_t i = 0; i < solids.size(); i++) {above[i].resize(solids[i]->getCells().size()); joined[i].resize(solids[i]->getCells().size());}
+   // every cell numbered in one run, a solid's after the one's before it
+   std::vector<uint32_t> first(solids.size() + 1, 0);
+   for (size_t i = 0; i < solids.size(); i++) first[i + 1] = first[i] + (uint32_t)solids[i]->getCells().size();
+   const uint32_t count = first.back();
+   std::vector<uint32_t> solidOf(count);
+   for (size_t i = 0; i < solids.size(); i++) std::fill(solidOf.begin() + first[i], solidOf.begin() + first[i + 1], (uint32_t)i);
+   const auto boundsOf = [&](uint32_t k){return solids[solidOf[k]]->getCells()[k - first[solidOf[k]]].bounds();};
+   // which holds which, sorted by the one holding: glue (both ways), and, once they're wanted, what rests on what
+   using Holds = std::vector<std::pair<uint32_t, uint32_t>>;
+   Holds glued, rests;
    for (const CellJoin& j : joins) {
-      if (j.solidA >= solids.size() || j.solidB >= solids.size() || j.cellA >= held[j.solidA].size() || j.cellB >= held[j.solidB].size()) continue; //(out of date)
-      joined[j.solidA][j.cellA].push_back({j.solidB, j.cellB, 0, 0});
-      joined[j.solidB][j.cellB].push_back({j.solidA, j.cellA, 0, 0});
+      if (j.solidA >= solids.size() || j.solidB >= solids.size()) continue;
+      const uint32_t a = first[j.solidA] + j.cellA, b = first[j.solidB] + j.cellB;
+      if (a >= first[j.solidA + 1] || b >= first[j.solidB + 1]) continue; //(out of date)
+      glued.push_back({a, b});
+      glued.push_back({b, a});
    }
-   for (size_t x = 0; x < all.size(); x++) {
-      for (size_t y = x + 1; y < all.size() && all[y].lo <= all[x].hi + s.gap; y++) {
-         if (all[x].solid == all[y].solid) continue;
-         const ConvexPolyhedron& a = cellOf(all[x]);
-         const ConvexPolyhedron& b = cellOf(all[y]);
-         if (!a.bounds().grown(s.gap).overlaps(b.bounds())) continue;
-         if (touchingArea(a, b, s.gap, s.minCos, s.minUp) >= s.minArea) above[all[x].solid][all[x].cell].push_back(all[y]);
-         if (touchingArea(b, a, s.gap, s.minCos, s.minUp) >= s.minArea) above[all[y].solid][all[y].cell].push_back(all[x]);
-      }
-   }
-   // from what's anchored, through glue and what rests on what
-   std::vector<std::pair<uint32_t, uint32_t>> stack;
-   for (size_t i = 0; i < solids.size() && i < anchored.size(); i++) {
-      for (uint32_t c : anchored[i]) {
-         if (c >= held[i].size() || held[i][c]) continue; //(out of date)
-         held[i][c] = 1;
-         stack.push_back({(uint32_t)i, c});
-      }
-   }
+   std::sort(glued.begin(), glued.end());
+   std::vector<char> up(count, 0), under(solids.size(), 0); //(under: something's known to rest on it)
+   for (const RestingOn& r : resting) if (r.lower < solids.size()) under[r.lower] = 1;
+   std::vector<uint32_t> stack;
+   const auto hold = [&](uint32_t k){
+      if (up[k]) return;
+      up[k] = 1;
+      stack.push_back(k);
+   };
    // what's known to rest where it is: on the level, held now; on another solid, held when that is, where it rests
-   auto holdWhere = [&](const RestingOn& r){
+   const auto holdWhere = [&](const RestingOn& r){
       if (r.upper >= solids.size()) return;
-      for (size_t c = 0; c < solids[r.upper]->getCells().size(); c++) {
-         if (held[r.upper][c] || !solids[r.upper]->getCells()[c].bounds().overlaps(r.where)) continue;
-         held[r.upper][c] = 1;
-         stack.push_back({(uint32_t)r.upper, (uint32_t)c});
+      for (uint32_t k = first[r.upper]; k < first[r.upper + 1]; k++) if (!up[k] && boundsOf(k).overlaps(r.where)) hold(k);
+   };
+   const auto holdAll = [&](const Holds& holds, uint32_t k){
+      for (auto it = std::lower_bound(holds.begin(), holds.end(), std::pair{k, 0u}); it != holds.end() && it->first == k; ++it) hold(it->second);
+   };
+   const auto spread = [&]{
+      while (!stack.empty()) {
+         const uint32_t k = stack.back(), i = solidOf[k];
+         stack.pop_back();
+         for (uint32_t n : solids[i]->getNeighbours()[k - first[i]]) hold(first[i] + n);
+         holdAll(glued, k);
+         holdAll(rests, k);
+         if (!under[i]) continue;
+         const Aabb cell = boundsOf(k);
+         for (const RestingOn& r : resting) if (r.lower == i && cell.overlaps(r.where)) holdWhere(r);
       }
    };
-   for (const RestingOn& r : resting) if (r.lower == RestingOn::LEVEL) holdWhere(r);
-   while (!stack.empty()) {
-      const auto [i, c] = stack.back();
-      stack.pop_back();
-      for (uint32_t n : solids[i]->getNeighbours()[c]) if (!held[i][n]) {held[i][n] = 1; stack.push_back({i, n});}
-      for (const Ref& r : above[i][c]) if (!held[r.solid][r.cell]) {held[r.solid][r.cell] = 1; stack.push_back({r.solid, r.cell});}
-      for (const Ref& r : joined[i][c]) if (!held[r.solid][r.cell]) {held[r.solid][r.cell] = 1; stack.push_back({r.solid, r.cell});}
-      const Aabb cell = solids[i]->getCells()[c].bounds();
-      for (const RestingOn& r : resting) if (r.lower == i && cell.overlaps(r.where)) holdWhere(r);
+   for (size_t i = 0; i < solids.size() && i < anchored.size(); i++) {
+      for (uint32_t c : anchored[i]) if (first[i] + c < first[i + 1]) hold(first[i] + c); //(not if out of date)
    }
+   for (const RestingOn& r : resting) if (r.lower == RestingOn::LEVEL) holdWhere(r);
+   spread();
+   // What rests on what is looked for only about the cells nothing else holds: nearly always few, or none, and it's by
+   // far the most work (every cell against those near it). Between two held already, it would change nothing.
+   Aabb loose;
+   for (uint32_t k = 0; k < count; k++) if (!up[k]) loose.add(boundsOf(k));
+   if (!loose.empty()) {
+      struct Ref {uint32_t cell; Aabb box;};
+      std::vector<Ref> near;
+      const Aabb about = loose.grown(s.gap * 2);
+      for (uint32_t k = 0; k < count; k++) if (const Aabb box = boundsOf(k); box.overlaps(about)) near.push_back({k, box});
+      std::sort(near.begin(), near.end(), [](const Ref& a, const Ref& b){return a.box.lo.x != b.box.lo.x ? a.box.lo.x < b.box.lo.x : a.cell < b.cell;});
+      for (size_t x = 0; x < near.size(); x++) {
+         const Aabb reach = near[x].box.grown(s.gap);
+         for (size_t y = x + 1; y < near.size() && near[y].box.lo.x <= near[x].box.hi.x + s.gap; y++) {
+            const uint32_t p = near[x].cell, q = near[y].cell;
+            if ((up[p] && up[q]) || solidOf[p] == solidOf[q] || !reach.overlaps(near[y].box)) continue;
+            const ConvexPolyhedron& a = solids[solidOf[p]]->getCells()[p - first[solidOf[p]]];
+            const ConvexPolyhedron& b = solids[solidOf[q]]->getCells()[q - first[solidOf[q]]];
+            if (!up[q] && touchingArea(a, b, s.gap, s.minCos, s.minUp) >= s.minArea) rests.push_back({p, q});
+            if (!up[p] && touchingArea(b, a, s.gap, s.minCos, s.minUp) >= s.minArea) rests.push_back({q, p});
+         }
+      }
+      std::sort(rests.begin(), rests.end());
+      for (const auto& [below, above] : rests) if (up[below]) hold(above);
+      spread();
+   }
+   std::vector<std::vector<char>> held(solids.size());
+   for (size_t i = 0; i < solids.size(); i++) held[i].assign(up.begin() + first[i], up.begin() + first[i + 1]);
    return held;
 }
 
