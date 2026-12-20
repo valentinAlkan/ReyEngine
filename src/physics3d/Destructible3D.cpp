@@ -496,16 +496,17 @@ void DestructibleSolid3D::update(const std::vector<uint32_t>& was) {
    std::vector<std::vector<uint32_t>> touching(n);
    for (size_t i = 0; i < n; i++) {
       if (dirty[i]) continue;
-      for (const CellJoint& o : _joints[was[i]]) {
-         const uint32_t j = o.cell < now.size() ? now[o.cell] : NEW;
-         if (j == NEW || dirty[j]) continue;
-         joints[i].push_back(o);
-         joints[i].back().cell = j;
-      }
-      for (uint32_t o : _touching[was[i]]) {
-         const uint32_t j = o < now.size() ? now[o] : NEW;
-         if (j != NEW && !dirty[j]) touching[i].push_back(j);
-      }
+      // (each list taken as it was, less those gone or worked out again)
+      joints[i] = std::move(_joints[was[i]]);
+      std::erase_if(joints[i], [&](CellJoint& k){
+         k.cell = k.cell < now.size() ? now[k.cell] : NEW;
+         return k.cell == NEW || dirty[k.cell];
+      });
+      touching[i] = std::move(_touching[was[i]]);
+      std::erase_if(touching[i], [&](uint32_t& t){
+         t = t < now.size() ? now[t] : NEW;
+         return t == NEW || dirty[t];
+      });
       surfaces[i] = std::move(_cellSurface[was[i]]);
    }
    for (size_t i = 0; i < n; i++) {

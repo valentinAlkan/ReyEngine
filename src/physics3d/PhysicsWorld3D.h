@@ -52,6 +52,11 @@ namespace ReyEngine::Physics3D {
       /// Give a static collider other triangles (a destructible's, once it's been carved), keeping its id, layers and
       /// tag; false if there's no such static collider. As cheap as adding one: only its own tree's made again.
       bool replaceStaticMesh(ColliderId id, std::vector<Triangle> triangles);
+      /// Many at once, all with the same layers and tag: each collider replaced by its triangles, taken away if it has
+      /// none, or made, if its id's NO_COLLIDER (the id set, as it comes out). Just as if each were done in turn, but
+      /// the world's triangles are gone through once, not once for each.
+      struct MeshChange {ColliderId& id; std::vector<Triangle> triangles;};
+      void changeStaticMeshes(std::vector<MeshChange> changes, uint32_t layers, uint64_t tag);
       /// a shape, moved with moveShape; met by raycasts only (see above)
       ColliderId addShape(const Capsule& capsule, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
       ColliderId addShape(const Obb& box, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);

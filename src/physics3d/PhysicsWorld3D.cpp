@@ -59,6 +59,41 @@ bool PhysicsWorld3D::replaceStaticMesh(ColliderId id, std::vector<Triangle> tria
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::changeStaticMeshes(std::vector<MeshChange> changes, uint32_t layers, uint64_t tag) {
+   // those there already go, the rest moving down over them in their order, triangles and all
+   std::vector<char> going(_colliders.size(), 0);
+   bool any = false;
+   for (const MeshChange& c : changes) {
+      if (c.id == NO_COLLIDER) continue;
+      for (size_t i = 0; i < _colliders.size(); i++) if (_colliders[i].id == c.id) {going[i] = 1; any = true; break;}
+   }
+   if (any) {
+      uint32_t kept = 0, to = 0;
+      for (size_t i = 0; i < _colliders.size(); i++) {
+         if (going[i]) continue;
+         Collider& c = _colliders[i];
+         const uint32_t from = c.firstTriangle, count = c.triangleCount;
+         if (from != to) {
+            std::copy(_triangles.begin() + from, _triangles.begin() + from + count, _triangles.begin() + to);
+            std::copy(_activeEdges.begin() + from, _activeEdges.begin() + from + count, _activeEdges.begin() + to);
+         }
+         std::fill(_owners.begin() + to, _owners.begin() + to + count, TriangleOwner{kept});
+         c.firstTriangle = to;
+         to += count;
+         if (kept != i) _colliders[kept] = std::move(c);
+         kept++;
+      }
+      _colliders.erase(_colliders.begin() + kept, _colliders.end());
+      _triangles.erase(_triangles.begin() + to, _triangles.end());
+      _owners.erase(_owners.begin() + to, _owners.end());
+      _activeEdges.erase(_activeEdges.begin() + to, _activeEdges.end());
+      _dirty = true;
+      _revision++;
+   }
+   for (MeshChange& c : changes) c.id = c.triangles.empty() ? NO_COLLIDER : add(std::move(c.triangles), layers, tag, c.id);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 namespace {
    Aabb boundsOf(const std::variant<Capsule, Obb>& geometry) {
       return std::visit([](const auto& g){return g.bounds();}, geometry);

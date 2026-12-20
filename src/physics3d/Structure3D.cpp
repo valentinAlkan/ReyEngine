@@ -10,14 +10,21 @@ using namespace ReyEngine::Physics3D;
 std::vector<CellJoin> ReyEngine::Physics3D::joinsBetween(const DestructibleSolid3D& a, uint32_t solidA, const DestructibleSolid3D& b, uint32_t solidB,
                                                          const SupportSettings& s) {
    std::vector<CellJoin> joins;
-   if (a.empty() || b.empty() || !a.bounds().grown(s.gap).overlaps(b.bounds())) return joins;
-   const Aabb near = b.bounds().grown(s.gap);
+   if (a.empty() || b.empty()) return joins;
+   const Aabb boundsA = a.bounds(), boundsB = b.bounds();
+   if (!boundsA.grown(s.gap).overlaps(boundsB)) return joins;
+   const Aabb near = boundsB.grown(s.gap);
+   // (only b's cells near a: a little more than a gap, for rounding)
+   std::vector<size_t> nearA;
+   const Aabb about = boundsA.grown(s.gap * 2);
+   for (size_t j = 0; j < b.getCells().size(); j++) if (b.getCells()[j].bounds().overlaps(about)) nearA.push_back(j);
    for (size_t i = 0; i < a.getCells().size(); i++) {
       const ConvexPolyhedron& ca = a.getCells()[i];
       if (!ca.bounds().overlaps(near)) continue;
-      for (size_t j = 0; j < b.getCells().size(); j++) {
+      const Aabb reach = ca.bounds().grown(s.gap);
+      for (size_t j : nearA) {
          const ConvexPolyhedron& cb = b.getCells()[j];
-         if (ca.bounds().grown(s.gap).overlaps(cb.bounds()) && joinedArea(ca, cb, s.gap) >= s.minArea) joins.push_back({solidA, (uint32_t)i, solidB, (uint32_t)j});
+         if (reach.overlaps(cb.bounds()) && joinedArea(ca, cb, s.gap) >= s.minArea) joins.push_back({solidA, (uint32_t)i, solidB, (uint32_t)j});
       }
    }
    return joins;
