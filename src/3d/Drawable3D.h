@@ -110,6 +110,23 @@ namespace ReyEngine {
          if (!material.getShader()) resolved.shader = _defaultSkinnedShader->getShader();
          DrawMesh(m, resolved, getTransform().matrix);
       }
+      /// The most parts a skinned mesh drawn with drawSkinnedParts can have (the skinning shaders' partColors).
+      static constexpr size_t MAX_SKINNED_PARTS = 64;
+      /// Draw a skinned mesh of several parts at once, with the default skinned shader: each vertex's part is its colour's
+      /// red channel (0 to MAX_SKINNED_PARTS - 1), and partColors gives each part's colour (multiplying the material's),
+      /// or a negative alpha for a part not drawn. A vertex whose colour names no part (255) is drawn white.
+      void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors) const {
+         if (!_defaultSkinnedShader || partColors.size() > MAX_SKINNED_PARTS) return;
+         PolygonOffsetScope offset(material, _reversedZ);
+         Mesh m = mesh.getMesh();
+         m.boneMatrices = const_cast<Matrix*>(skinning.data()); //only read, by DrawMesh
+         m.boneCount = (int)skinning.size();
+         Material resolved = material.getMaterial();
+         resolved.shader = _defaultSkinnedShader->getShader();
+         const int colors = _defaultSkinnedShader->location("partColors");
+         if (colors >= 0 && !partColors.empty()) SetShaderValueV(resolved.shader, colors, partColors.data(), SHADER_UNIFORM_VEC4, (int)partColors.size());
+         DrawMesh(m, resolved, getTransform().matrix);
+      }
       /// draw a model in the current local space, tinting all its materials
       void drawModel(const ReyModel& reyModel, const ColorRGBA& tint = Colors::white) const {
          const auto& model = reyModel.getModel();

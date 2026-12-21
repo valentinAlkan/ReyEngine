@@ -297,6 +297,12 @@ namespace ReyEngine {
       void setLocation(ShaderLocationIndex index, const std::string& uniformName){
          _shader.locs[index] = GetShaderLocation(_shader, uniformName.c_str());
       }
+      /// a uniform's location (-1 if the shader hasn't it), looked up once and kept: for what's set every draw
+      [[nodiscard]] int location(std::string_view uniformName){
+         auto found = _locations.find(uniformName);
+         if (found == _locations.end()) found = _locations.emplace(std::string(uniformName), GetShaderLocation(_shader, std::string(uniformName).c_str())).first;
+         return found->second;
+      }
       static std::shared_ptr<ReyShader> makeFragment(const FragmentOnlyShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
       static std::shared_ptr<ReyShader> makeVertex(const VertexOnlyShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
       static std::shared_ptr<ReyShader> makeShader(const ShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
@@ -320,6 +326,7 @@ namespace ReyEngine {
       Shader _shader = {0};
 
    private:
+      std::map<std::string, int, std::less<>> _locations; //(location's)
       static std::shared_ptr<ReyShader> _global_default_fragment_shader;
    };
 }

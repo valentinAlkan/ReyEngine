@@ -54,6 +54,57 @@ namespace {
       }
       return ReyMesh::adopt(mesh, Box<float>(Pos3<float>(low), Size3<float>(high - low)));
    }
+
+   /// every part in one mesh, in order, each vertex's part in its colour's red channel; none if they're too many, of too
+   /// many vertices for 16 bit indices, or any is without normals (each part's mesh is drawn then)
+   std::shared_ptr<ReyMesh> uploadMerged(const std::vector<SkinnedMeshData>& parts){
+      if (parts.size() < 2 || parts.size() > RenderContext3D::MAX_SKINNED_PARTS) return {};
+      size_t n = 0, indices = 0;
+      for (const auto& part : parts) {
+         if (part.normals.empty() || part.vertexCount() == 0) return {};
+         n += part.vertexCount();
+         indices += part.indices.size();
+      }
+      if (n > 65536) return {};
+      Mesh mesh = {};
+      mesh.vertexCount = (int)n;
+      mesh.triangleCount = (int)(indices / 3);
+      mesh.vertices = (float*)MemAlloc((unsigned int)(n * 3 * sizeof(float)));
+      mesh.normals = (float*)MemAlloc((unsigned int)(n * 3 * sizeof(float)));
+      mesh.texcoords = (float*)MemAlloc((unsigned int)(n * 2 * sizeof(float)));
+      mesh.colors = (unsigned char*)MemAlloc((unsigned int)(n * 4));
+      mesh.boneIds = (unsigned char*)MemAlloc((unsigned int)(n * 4));
+      mesh.boneWeights = (float*)MemAlloc((unsigned int)(n * 4 * sizeof(float)));
+      mesh.indices = (unsigned short*)MemAlloc((unsigned int)(indices * sizeof(unsigned short)));
+      size_t v = 0, i = 0;
+      V3 low = parts.front().positions.front(), high = low;
+      for (size_t p = 0; p < parts.size(); p++) {
+         const auto& part = parts[p];
+         for (size_t k = 0; k < part.indices.size(); k++) mesh.indices[i++] = (unsigned short)(v + part.indices[k]);
+         for (size_t k = 0; k < part.vertexCount(); k++, v++) {
+            const V3& a = part.positions[k];
+            const V3& b = part.normals[k];
+            mesh.vertices[v * 3] = a.x; mesh.vertices[v * 3 + 1] = a.y; mesh.vertices[v * 3 + 2] = a.z;
+            mesh.normals[v * 3] = b.x; mesh.normals[v * 3 + 1] = b.y; mesh.normals[v * 3 + 2] = b.z;
+            mesh.texcoords[v * 2] = part.texcoords.empty() ? 0.f : part.texcoords[k][0];
+            mesh.texcoords[v * 2 + 1] = part.texcoords.empty() ? 0.f : part.texcoords[k][1];
+            mesh.colors[v * 4] = (unsigned char)p; mesh.colors[v * 4 + 1] = 0; mesh.colors[v * 4 + 2] = 0; mesh.colors[v * 4 + 3] = 255;
+            for (int j = 0; j < 4; j++) {
+               mesh.boneIds[v * 4 + j] = (unsigned char)part.joints[k][j];
+               mesh.boneWeights[v * 4 + j] = part.weights[k][j];
+            }
+            low = {std::min(low.x, a.x), std::min(low.y, a.y), std::min(low.z, a.z)};
+            high = {std::max(high.x, a.x), std::max(high.y, a.y), std::max(high.z, a.z)};
+         }
+      }
+      UploadMesh(&mesh, false);
+      // (as uploadPart: the GPU has it, but for the indices)
+      for (void** a : {(void**)&mesh.vertices, (void**)&mesh.normals, (void**)&mesh.texcoords, (void**)&mesh.colors, (void**)&mesh.boneIds, (void**)&mesh.boneWeights}) {
+         MemFree(*a);
+         *a = nullptr;
+      }
+      return ReyMesh::adopt(mesh, Box<float>(Pos3<float>(low), Size3<float>(high - low)));
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -79,6 +130,7 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       }
       model->_parts.push_back({part.name, std::move(*mesh), std::move(material)});
    }
+   model->_merged = uploadMerged(data.meshes);
    model->_bounds = bounds.value_or(Box<float>());
    model->_boneBounds = boneBounds(data);
    return model;
@@ -187,9 +239,27 @@ void SkinnedModelInstance3D::setPartColor(size_t part, const ColorRGBA& color) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
    const auto& parts = _model->getParts();
-   for (size_t i = 0; i < parts.size(); i++) {
-      if (!_partVisible[i]) continue;
-      context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning);
+   // One draw for the whole model where it can be (each part a draw costs about as much as a whole model): each part's
+   // colour, as its material's would be, white the material's; only when no part's material is more than a colour.
+   static const ReyMaterial white;
+   bool merged = _merging && _model->getMergedMesh();
+   bool any = false;
+   _partColors.resize(parts.size());
+   for (size_t i = 0; i < parts.size() && merged; i++) {
+      const ReyMaterial& material = _partMaterial[i] ? *_partMaterial[i] : *parts[i].material;
+      const Color finish = material.getMaterial().maps[MATERIAL_MAP_SPECULAR].color, plain = white.getMaterial().maps[MATERIAL_MAP_SPECULAR].color;
+      if (material.getShader() || material.getTexture() || material.hasPolygonOffset() || finish.r != plain.r || finish.g != plain.g || finish.b != plain.b || finish.a != plain.a) {merged = false; break;}
+      const Color c = material.getMaterial().maps[MATERIAL_MAP_DIFFUSE].color;
+      any |= _partVisible[i];
+      _partColors[i] = _partVisible[i] ? Vector4{(float)c.r / 255.0f, (float)c.g / 255.0f, (float)c.b / 255.0f, (float)c.a / 255.0f} : Vector4{0, 0, 0, -1};
+   }
+   if (merged) {
+      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors);
+   } else {
+      for (size_t i = 0; i < parts.size(); i++) {
+         if (!_partVisible[i]) continue;
+         context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning);
+      }
    }
    if (_showSkeleton) {
       // over everything: drawn now, without the depth test

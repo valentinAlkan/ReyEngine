@@ -167,9 +167,14 @@ void main() {
 )";
 
    // Skinning: each vertex moved by up to four bones' matrices (model from bind), by its weights, before the above.
+   // A skinned mesh may be several parts drawn at once (RenderContext3D::drawSkinnedParts): each vertex's part is its
+   // colour's red channel, and partColors each part's colour (a negative alpha: not drawn). 255 is no part: white. The
+   // colour is flat, as a material's colour would be, so it's exactly what it was given.
    constexpr char SKINNED_VS[] = R"(
 #version 330
 #define MAX_BONES 128
+#define MAX_PARTS 64
+uniform vec4 partColors[MAX_PARTS];
 in vec3 vertexPosition;
 in vec3 vertexNormal;
 in vec2 vertexTexCoord;
@@ -185,8 +190,11 @@ uniform vec3 viewPos;
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec2 fragTexCoord;
-out vec4 fragColor;
+flat out vec4 fragColor;
 void main() {
+    int part = int(vertexColor.r * 255.0 + 0.5);
+    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
@@ -197,7 +205,7 @@ void main() {
     fragPosition = worldPos.xyz;
     fragNormal = normalize(vec3(matNormal * vec4(normal, 0.0)));
     fragTexCoord = vertexTexCoord;
-    fragColor = vertexColor;
+    fragColor = tint;
     vec3 eyeRelative = mat3(matView) * (worldPos.xyz - viewPos);
     gl_Position = matProjection * vec4(eyeRelative, 1.0);
 }
@@ -207,6 +215,8 @@ void main() {
    constexpr char SKINNED_FLAT_VS[] = R"(
 #version 330
 #define MAX_BONES 128
+#define MAX_PARTS 64
+uniform vec4 partColors[MAX_PARTS];
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
@@ -215,14 +225,17 @@ in vec4 vertexBoneWeights;
 uniform mat4 boneMatrices[MAX_BONES];
 uniform mat4 mvp;
 out vec2 fragTexCoord;
-out vec4 fragColor;
+flat out vec4 fragColor;
 void main() {
+    int part = int(vertexColor.r * 255.0 + 0.5);
+    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
     fragTexCoord = vertexTexCoord;
-    fragColor = vertexColor;
+    fragColor = tint;
     gl_Position = mvp * (skin * vec4(vertexPosition, 1.0));
 }
 )";
@@ -250,7 +263,10 @@ void main() {
    constexpr char SKINNED_DEPTH_VS[] = R"(
 #version 330
 #define MAX_BONES 128
+#define MAX_PARTS 64
+uniform vec4 partColors[MAX_PARTS];
 in vec3 vertexPosition;
+in vec4 vertexColor;
 in vec4 vertexBoneIds;
 in vec4 vertexBoneWeights;
 uniform mat4 boneMatrices[MAX_BONES];
@@ -261,6 +277,9 @@ uniform mat4 matProjection;
 uniform vec3 viewPos;
 uniform int cameraRelative;
 void main() {
+    int part = int(vertexColor.r * 255.0 + 0.5);
+    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
@@ -328,8 +347,14 @@ void Canvas3D::loadGpuResources() {
       return shader;
    };
    _lightShader = make(LIGHT_VS, LIGHT_FS, true);
-   _skinnedLightShader = make(SKINNED_VS, LIGHT_FS, true);
-   _skinnedFlatShader = make(SKINNED_FLAT_VS, FLAT_FS, false);
+   // (the skinned ones take their colour flat: see SKINNED_VS)
+   auto flat = [](std::string fs){
+      const std::string from = "in vec4 fragColor;";
+      fs.replace(fs.find(from), from.size(), "flat in vec4 fragColor;");
+      return fs;
+   };
+   _skinnedLightShader = make(SKINNED_VS, flat(LIGHT_FS).c_str(), true);
+   _skinnedFlatShader = make(SKINNED_FLAT_VS, flat(FLAT_FS).c_str(), false);
    for (size_t i = 0; i < _uniforms.size(); i++) {
       auto& shader = i == 0 ? *_lightShader : *_skinnedLightShader;
       shader.setLocation(SHADER_LOC_COLOR_SPECULAR, "finish");

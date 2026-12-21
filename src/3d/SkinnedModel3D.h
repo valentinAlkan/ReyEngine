@@ -24,6 +24,9 @@ namespace ReyEngine {
       [[nodiscard]] const std::vector<std::shared_ptr<const Animation3D::AnimationClip>>& getClips() const {return _clips;}
       [[nodiscard]] std::shared_ptr<const Animation3D::AnimationClip> getClip(const std::string& name) const;
       [[nodiscard]] const std::vector<Part>& getParts() const {return _parts;}
+      /// Every part in one mesh, in order, each vertex's part its colour's red channel, to be drawn in one go
+      /// (RenderContext3D::drawSkinnedParts); null if there are too many parts or vertices for that, or parts without normals.
+      [[nodiscard]] const std::shared_ptr<ReyMesh>& getMergedMesh() const {return _merged;}
       [[nodiscard]] std::optional<size_t> findPart(const std::string& name) const;
       /// around every part, at rest
       [[nodiscard]] Box<float> getBoundingBox() const {return _bounds;}
@@ -43,6 +46,7 @@ namespace ReyEngine {
       std::shared_ptr<const Animation3D::Skeleton> _skeleton;
       std::vector<std::shared_ptr<const Animation3D::AnimationClip>> _clips;
       std::vector<Part> _parts;
+      std::shared_ptr<ReyMesh> _merged;
       Box<float> _bounds;
       std::vector<std::optional<Box<float>>> _boneBounds;
    };
@@ -66,6 +70,10 @@ namespace ReyEngine {
       void setPartColor(size_t part, const ColorRGBA& color);
       /// back to the model's material
       void resetPartColor(size_t part){_partMaterial.at(part).reset();}
+      /// Whether models are drawn in one go where they can be (see SkinnedModel3D::getMergedMesh), or part by part: for
+      /// checking the two look the same, and timing them. On by default, for all instances.
+      static void setMerging(bool merging){_merging = merging;}
+      [[nodiscard]] static bool getMerging(){return _merging;}
       /// lines from each bone to its parent, over everything: to see what the animation's doing
       void setShowSkeleton(bool show){_showSkeleton = show;}
       [[nodiscard]] bool getShowSkeleton() const {return _showSkeleton;}
@@ -80,6 +88,8 @@ namespace ReyEngine {
       Box<float> _bounds; //posed
       std::vector<bool> _partVisible;
       std::vector<std::shared_ptr<ReyMaterial>> _partMaterial; //this instance's own, where it has one
+      mutable std::vector<Vector4> _partColors; //(drawing the merged mesh: each part's colour, or hidden)
       bool _showSkeleton = false;
+      static inline bool _merging = true;
    };
 }
