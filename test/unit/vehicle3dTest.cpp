@@ -181,6 +181,7 @@ int main(){
          level = t.vehicle->wheelFrame(t.body(), 1).centre.y;
          if (flatTyre) {
             t.vehicle->setWheelRadius(1, 0.25f);
+            t.vehicle->setWheelMount(1, t.vehicle->wheelDefs()[1].mount - V3(0, 0.05f, 0));
             for (size_t w = 0; w < 4; w++) t.vehicle->setWheelDrag(w, 10);
             t.vehicle->setWheelGrip(1, 0.6f);
             t.bodies.wake(t.vehicle->body());

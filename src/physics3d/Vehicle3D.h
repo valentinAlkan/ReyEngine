@@ -132,6 +132,9 @@ namespace ReyEngine::Physics3D {
       void setWheelGrip(size_t wheel, float scale){if (wheel < _gripScale.size()) _gripScale[wheel] = scale;}
       /// how big a wheel is where it meets the ground (a flat tyre's on its rim: smaller, so it sits lower)
       void setWheelRadius(size_t wheel, float radius){if (wheel < _defs.size()) _defs[wheel].radius = radius;}
+      /// where a wheel's mounted (in the body's own space, as WheelDef::mount): lower, the body settles onto it (a wheel on
+      /// its bare rim, smaller than its spring hangs it, reaching the road)
+      void setWheelMount(size_t wheel, const V3& mount){if (wheel < _defs.size()) _defs[wheel].mount = mount;}
       /// its rolling resistance, times the tuning's (a flat tyre's dragged)
       void setWheelDrag(size_t wheel, float scale){if (wheel < _dragScale.size()) _dragScale[wheel] = scale;}
    private:
