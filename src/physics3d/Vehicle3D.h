@@ -130,13 +130,17 @@ namespace ReyEngine::Physics3D {
       /// something it does through its parts going wrong (a tyre punctured, an engine shot): these are the game's to set
       void setPowerScale(float scale){_power = scale;}
       void setWheelGrip(size_t wheel, float scale){if (wheel < _gripScale.size()) _gripScale[wheel] = scale;}
+      /// how big a wheel is where it meets the ground (a flat tyre's on its rim: smaller, so it sits lower)
+      void setWheelRadius(size_t wheel, float radius){if (wheel < _defs.size()) _defs[wheel].radius = radius;}
+      /// its rolling resistance, times the tuning's (a flat tyre's dragged)
+      void setWheelDrag(size_t wheel, float scale){if (wheel < _dragScale.size()) _dragScale[wheel] = scale;}
    private:
       BodyId _body;
       VehicleTuning _tuning;
       std::vector<WheelDef> _defs;
       std::vector<AntiRollBar> _bars;
       std::vector<WheelState> _wheels;
-      std::vector<float> _gripScale;
+      std::vector<float> _gripScale, _dragScale;
       float _rpm = 0, _steer = 0, _speed = 0, _throttle = 0, _brake = 0, _shifting = 0, _power = 1;
       int _gear = 1;
       [[nodiscard]] float torqueAt(float rpm) const;

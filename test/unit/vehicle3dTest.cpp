@@ -172,6 +172,33 @@ int main(){
       t.run({}, 2);
       CHECK(t.up().y > 0.95f && t.vehicle->wheelsTouching() == 4);
    }
+   {  // a wheel made smaller (a flat tyre, on its rim) sits its corner lower; wheels dragged slow the vehicle coasting
+      auto coast = [](bool flatTyre, float& level, float& low, float& lean){
+         Truck t;
+         flat(t.world);
+         t.build({0, 0.2f, 0});
+         t.run({}, 2);
+         level = t.vehicle->wheelFrame(t.body(), 1).centre.y;
+         if (flatTyre) {
+            t.vehicle->setWheelRadius(1, 0.25f);
+            for (size_t w = 0; w < 4; w++) t.vehicle->setWheelDrag(w, 10);
+            t.vehicle->setWheelGrip(1, 0.6f);
+            t.bodies.wake(t.vehicle->body());
+         }
+         t.run({}, 2);
+         low = t.vehicle->wheelFrame(t.body(), 1).centre.y;
+         lean = (t.body().rotation * V3(1, 0, 0)).y;
+         t.run({1, 0, false}, 4);
+         const float from = t.vehicle->speed();
+         t.run({}, 3);
+         return from - t.vehicle->speed();
+      };
+      float level, low, lean, level2, low2, lean2;
+      const float whole = coast(false, level, low, lean), dragged = coast(true, level2, low2, lean2);
+      CHECK(low2 < level2 - 0.1f && std::fabs(low - level) < 0.01f);
+      CHECK(lean2 < -0.02f); //(leaning onto it: wheel 1's on the right)
+      CHECK(dragged > whole + 0.5f);
+   }
    {  // the same drive twice, the same to the last bit
       auto drive = [](){
          Truck t;

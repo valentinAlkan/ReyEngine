@@ -41,6 +41,7 @@ Vehicle3D::Vehicle3D(BodyId body, VehicleTuning tuning, std::vector<WheelDef> wh
 , _bars(std::move(bars))
 , _wheels(_defs.size())
 , _gripScale(_defs.size(), 1.f)
+, _dragScale(_defs.size(), 1.f)
 , _rpm(_tuning.idleRpm)
 {
    for (size_t i = 0; i < _defs.size(); i++) _wheels[i].extension = _defs[i].travel;
@@ -251,7 +252,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       float braked = brake * d.brakeTorque * dt / d.inertia;
       if (t.abs > 0 && w.touching && !locked) braked = std::min(braked, (1 - t.abs) * t.grip * _gripScale[i] * w.load * dt * d.radius / d.inertia);
       // (what's left of the brake, after slowing the wheel, holds it against the tyre's pull, in the passes below)
-      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * w.load * d.radius) * dt / d.inertia;
+      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * _dragScale[i] * w.load * d.radius) * dt / d.inertia;
       const float slowed = std::min(stop, std::fabs(w.spin));
       w.spin -= std::copysign(slowed, w.spin);
       stop -= slowed;
