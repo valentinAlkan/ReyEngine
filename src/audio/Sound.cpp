@@ -84,11 +84,12 @@ void Sound::setVolume(float volume) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void Sound::loop(float volume) {
+void Sound::loop(float volume, float pitch) {
    if (!IsAudioDeviceReady() || !IsSoundValid(_voices->source)) return;
    const float clamped = std::clamp(volume, 0.f, 1.f);
    ::Sound& s = _voices->voice(0);
    SetSoundVolume(s, clamped);
+   SetSoundPitch(s, std::max(pitch, 0.01f));
    if (clamped > 0 && !IsSoundPlaying(s)) {
       PlaySound(s);
       _voices->started[0] = ++_voices->plays;

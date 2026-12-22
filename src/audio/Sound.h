@@ -26,8 +26,9 @@ namespace ReyEngine {
       bool play(float volume = 1, float pitch = 1, float pan = 0);
       /// Sets the volume (0 to 1) on every voice, including those currently playing.
       void setVolume(float volume);
-      /// Keeps a looping sound playing at volume: adjusts volume while playing, and restarts when finished if volume > 0.
-      void loop(float volume);
+      /// Keeps a looping sound playing at volume: adjusts volume while playing, and restarts when finished if volume > 0;
+      /// at pitch (1: as recorded; 2: an octave up, and twice as fast), changed as it plays (an engine's revs)
+      void loop(float volume, float pitch = 1);
       /// how many of its voices are playing
       [[nodiscard]] size_t playing() const;
       [[nodiscard]] size_t voices() const;
