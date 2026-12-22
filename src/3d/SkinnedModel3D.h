@@ -70,6 +70,10 @@ namespace ReyEngine {
       void setPartColor(size_t part, const ColorRGBA& color);
       /// back to the model's material
       void resetPartColor(size_t part){_partMaterial.at(part).reset();}
+      /// dents in this instance (as a crash leaves a car's panels), in the model's space as bound: the first
+      /// RenderContext3D::MAX_SKINNED_DENTS drawn
+      void setDents(std::vector<RenderContext3D::SkinDent> dents){_dents = std::move(dents);}
+      [[nodiscard]] const std::vector<RenderContext3D::SkinDent>& getDents() const {return _dents;}
       /// Whether models are drawn in one go where they can be (see SkinnedModel3D::getMergedMesh), or part by part: for
       /// checking the two look the same, and timing them. On by default, for all instances.
       static void setMerging(bool merging){_merging = merging;}
@@ -90,6 +94,7 @@ namespace ReyEngine {
       std::vector<std::shared_ptr<ReyMaterial>> _partMaterial; //this instance's own, where it has one
       mutable std::vector<Vector4> _partColors; //(drawing the merged mesh: each part's colour, or hidden)
       bool _showSkeleton = false;
+      std::vector<RenderContext3D::SkinDent> _dents;
       static inline bool _merging = true;
    };
 }

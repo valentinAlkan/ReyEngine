@@ -175,6 +175,26 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
+#define MAX_DENTS 16
+uniform int dentCount;
+uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
+uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
+// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
+// the reach), its normal tilted as the surface is (less the push's gradient along it)
+vec3 dented(vec3 p, inout vec3 n) {
+    vec3 moved = p;
+    vec3 tilt = vec3(0.0);
+    for (int i = 0; i < dentCount; i++) {
+        vec3 d = p - dentAt[i].xyz;
+        float r2 = dentAt[i].w * dentAt[i].w;
+        float k = 1.0 - dot(d, d) / r2;
+        if (k <= 0.0) continue;
+        moved += dentPush[i].xyz * (k * k);
+        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
+    }
+    n = normalize(n - tilt);
+    return moved;
+}
 in vec3 vertexPosition;
 in vec3 vertexNormal;
 in vec2 vertexTexCoord;
@@ -199,8 +219,10 @@ void main() {
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
-    vec4 position = skin * vec4(vertexPosition, 1.0);
-    vec3 normal = mat3(skin) * vertexNormal;
+    vec3 bound = vertexNormal;
+    vec3 at = dented(vertexPosition, bound);
+    vec4 position = skin * vec4(at, 1.0);
+    vec3 normal = mat3(skin) * bound;
     vec4 worldPos = matModel * position;
     fragPosition = worldPos.xyz;
     fragNormal = normalize(vec3(matNormal * vec4(normal, 0.0)));
@@ -217,6 +239,26 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
+#define MAX_DENTS 16
+uniform int dentCount;
+uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
+uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
+// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
+// the reach), its normal tilted as the surface is (less the push's gradient along it)
+vec3 dented(vec3 p, inout vec3 n) {
+    vec3 moved = p;
+    vec3 tilt = vec3(0.0);
+    for (int i = 0; i < dentCount; i++) {
+        vec3 d = p - dentAt[i].xyz;
+        float r2 = dentAt[i].w * dentAt[i].w;
+        float k = 1.0 - dot(d, d) / r2;
+        if (k <= 0.0) continue;
+        moved += dentPush[i].xyz * (k * k);
+        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
+    }
+    n = normalize(n - tilt);
+    return moved;
+}
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
@@ -236,7 +278,8 @@ void main() {
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
     fragTexCoord = vertexTexCoord;
     fragColor = tint;
-    gl_Position = mvp * (skin * vec4(vertexPosition, 1.0));
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    gl_Position = mvp * (skin * vec4(dented(vertexPosition, n), 1.0));
 }
 )";
 
@@ -265,6 +308,26 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
+#define MAX_DENTS 16
+uniform int dentCount;
+uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
+uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
+// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
+// the reach), its normal tilted as the surface is (less the push's gradient along it)
+vec3 dented(vec3 p, inout vec3 n) {
+    vec3 moved = p;
+    vec3 tilt = vec3(0.0);
+    for (int i = 0; i < dentCount; i++) {
+        vec3 d = p - dentAt[i].xyz;
+        float r2 = dentAt[i].w * dentAt[i].w;
+        float k = 1.0 - dot(d, d) / r2;
+        if (k <= 0.0) continue;
+        moved += dentPush[i].xyz * (k * k);
+        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
+    }
+    n = normalize(n - tilt);
+    return moved;
+}
 in vec3 vertexPosition;
 in vec4 vertexColor;
 in vec4 vertexBoneIds;
@@ -284,7 +347,8 @@ void main() {
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
-    vec4 position = skin * vec4(vertexPosition, 1.0);
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    vec4 position = skin * vec4(dented(vertexPosition, n), 1.0);
     if (cameraRelative != 0) {
         vec4 worldPos = matModel * position;
         gl_Position = matProjection * vec4(mat3(matView) * (worldPos.xyz - viewPos), 1.0);

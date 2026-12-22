@@ -254,11 +254,11 @@ void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
       _partColors[i] = _partVisible[i] ? Vector4{(float)c.r / 255.0f, (float)c.g / 255.0f, (float)c.b / 255.0f, (float)c.a / 255.0f} : Vector4{0, 0, 0, -1};
    }
    if (merged) {
-      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors);
+      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors, _dents);
    } else {
       for (size_t i = 0; i < parts.size(); i++) {
          if (!_partVisible[i]) continue;
-         context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning);
+         context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning, _dents);
       }
    }
    if (_showSkeleton) {

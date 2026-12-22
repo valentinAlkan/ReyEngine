@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <optional>
 #include <span>
 #include <vector>
@@ -100,14 +102,26 @@ namespace ReyEngine {
       /// Draw a skinned mesh in the current local space, its vertices moved by bones: each its model transform times its
       /// inverse bind (Animation3D's skinningFromModel), as raylib matrices. A material without a shader of its own gets
       /// the default skinned shader; one with its own must skin (take boneMatrices, vertexBoneIds and vertexBoneWeights).
-      void drawSkinnedMesh(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning) const {
+      /// The most dents a skinned mesh can be drawn with (the skinning shaders' dentAt, dentPush).
+      static constexpr size_t MAX_SKINNED_DENTS = 16;
+      /// A dent in a skinned mesh, in its own space as bound (before the bones move it): what's within radius of at is
+      /// pushed by push at the middle, less further out ((1 - u²)² of it, u the distance over the radius), and shaded so.
+      struct SkinDent {
+         Vector3 at{};
+         float radius = 0;
+         Vector3 push{};
+      };
+      void drawSkinnedMesh(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const SkinDent> dents = {}) const {
          if (!_defaultSkinnedShader && !material.getShader()) return; //nothing to skin it with
          PolygonOffsetScope offset(material, _reversedZ);
          Mesh m = mesh.getMesh();
          m.boneMatrices = const_cast<Matrix*>(skinning.data()); //only read, by DrawMesh
          m.boneCount = (int)skinning.size();
          Material resolved = material.getMaterial();
-         if (!material.getShader()) resolved.shader = _defaultSkinnedShader->getShader();
+         if (!material.getShader()) {
+            resolved.shader = _defaultSkinnedShader->getShader();
+            setDents(dents);
+         }
          DrawMesh(m, resolved, getTransform().matrix);
       }
       /// The most parts a skinned mesh drawn with drawSkinnedParts can have (the skinning shaders' partColors).
@@ -115,7 +129,7 @@ namespace ReyEngine {
       /// Draw a skinned mesh of several parts at once, with the default skinned shader: each vertex's part is its colour's
       /// red channel (0 to MAX_SKINNED_PARTS - 1), and partColors gives each part's colour (multiplying the material's),
       /// or a negative alpha for a part not drawn. A vertex whose colour names no part (255) is drawn white.
-      void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors) const {
+      void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors, std::span<const SkinDent> dents = {}) const {
          if (!_defaultSkinnedShader || partColors.size() > MAX_SKINNED_PARTS) return;
          PolygonOffsetScope offset(material, _reversedZ);
          Mesh m = mesh.getMesh();
@@ -125,7 +139,24 @@ namespace ReyEngine {
          resolved.shader = _defaultSkinnedShader->getShader();
          const int colors = _defaultSkinnedShader->location("partColors");
          if (colors >= 0 && !partColors.empty()) SetShaderValueV(resolved.shader, colors, partColors.data(), SHADER_UNIFORM_VEC4, (int)partColors.size());
+         setDents(dents);
          DrawMesh(m, resolved, getTransform().matrix);
+      }
+      /// the default skinned shader's dents, for the next draw (every draw sets them: none, for most)
+      void setDents(std::span<const SkinDent> dents) const {
+         const Shader shader = _defaultSkinnedShader->getShader();
+         const int count = (int)std::min(dents.size(), MAX_SKINNED_DENTS);
+         const int countAt = _defaultSkinnedShader->location("dentCount");
+         if (countAt >= 0) SetShaderValue(shader, countAt, &count, SHADER_UNIFORM_INT);
+         if (count == 0) return;
+         std::array<Vector4, MAX_SKINNED_DENTS> at{}, push{};
+         for (int i = 0; i < count; i++) {
+            at[i] = {dents[i].at.x, dents[i].at.y, dents[i].at.z, dents[i].radius};
+            push[i] = {dents[i].push.x, dents[i].push.y, dents[i].push.z, 0};
+         }
+         const int atAt = _defaultSkinnedShader->location("dentAt"), pushAt = _defaultSkinnedShader->location("dentPush");
+         if (atAt >= 0) SetShaderValueV(shader, atAt, at.data(), SHADER_UNIFORM_VEC4, count);
+         if (pushAt >= 0) SetShaderValueV(shader, pushAt, push.data(), SHADER_UNIFORM_VEC4, count);
       }
       /// draw a model in the current local space, tinting all its materials
       void drawModel(const ReyModel& reyModel, const ColorRGBA& tint = Colors::white) const {
