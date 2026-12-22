@@ -189,6 +189,13 @@ int main(){
       w.body.setFeet({0, 0, -2.05f});
       w.run({}, 0.1f);
       CHECK(!w.body.setShape(0.4f, 1.8f) && near(w.body.getSettings().radius, 0.25f) && near(w.body.getHeight(), 0.5f));
+      // forced, it's that size there all the same (where it is unchanged), and never thinner than it's tall
+      const auto at = w.feet();
+      w.body.forceShape(0.4f, 1.8f);
+      CHECK(near(w.body.getSettings().radius, 0.4f) && near(w.body.getHeight(), 1.8f) && near(w.feet().z, at.z));
+      w.body.forceShape(0.3f, 0.2f);
+      CHECK(near(w.body.getHeight(), 0.6f));
+      w.body.setShape(0.25f, 0.5f);
       // lying against a wall, it gets up: pushed off it by what it grew
       w.body.setFeet({2, 0, -1.74f});
       w.run({}, 0.1f);
