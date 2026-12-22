@@ -57,19 +57,25 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
       weighted += part.centroid() * v;
    }
    if (!(volume > 1e-12f) || !(def.density > 0)) return NO_BODY;
-   const V3 center = weighted / volume;
+   const V3 center = def.centreOfMass.value_or(weighted / volume);
+   const float density = def.mass > 0 ? def.mass / volume : def.density;
    Mat3 moment = Mat3::zero();
    for (const auto& part : def.parts) {
       const V3 d = part.centroid() - center;
       moment = moment + part.secondMoment() + Mat3::outer(d, d) * part.volume();
    }
-   const Mat3 inertia = (Mat3::diagonal({moment.trace(), moment.trace(), moment.trace()}) - moment) * def.density;
+   Mat3 inertia = (Mat3::diagonal({moment.trace(), moment.trace(), moment.trace()}) - moment) * density;
+   if (def.inertiaScale != V3(1, 1, 1)) {
+      // scaled about each axis: D I D, D the scales' square roots (each axis's moment times its scale)
+      const Mat3 d = Mat3::diagonal({std::sqrt(def.inertiaScale.x), std::sqrt(def.inertiaScale.y), std::sqrt(def.inertiaScale.z)});
+      inertia = d * inertia * d;
+   }
 
    RigidBody3D body;
    body.id = _nextId++;
    body.tag = def.tag;
    for (const auto& part : def.parts) body.parts.push_back(part.transformed(Mat3(), center * -1.f));
-   body.mass = volume * def.density;
+   body.mass = volume * density;
    body.invMass = def.kinematic ? 0 : 1 / body.mass;
    body.invInertia = def.turns && !def.kinematic ? inertia.inverse().value_or(Mat3::zero()) : Mat3::zero();
    body.position = center;
@@ -156,6 +162,21 @@ bool RigidBodies3D::setGroup(BodyId id, uint32_t group) {
    if (i < 0) return false;
    _bodies[(size_t)i].group = group;
    wakeAt((size_t)i);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::place(BodyId id, const Mat3& rotation, const V3& translation, const V3& velocity, const V3& angularVelocity) {
+   const int i = indexOf(id);
+   if (i < 0) return false;
+   RigidBody3D& b = _bodies[(size_t)i];
+   b.position = b.targetPosition = rotation * b.addedAt + translation;
+   b.orientation = b.targetOrientation = Quat::fromMatrix(rotation);
+   b.velocity = b.kinematic ? V3() : velocity;
+   b.angularVelocity = b.kinematic ? V3() : angularVelocity;
+   refresh(b);
+   std::erase_if(_cache, [id](const Cached& c){return c.key.a == id || c.key.b == id;}); //(where it touched is no good)
+   if (!b.kinematic) wakeAt((size_t)i);
    return true;
 }
 
@@ -413,13 +434,14 @@ void RigidBodies3D::pushJoints() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-bool RigidBodies3D::applyImpulse(BodyId id, const V3& impulse, const V3& at) {
+bool RigidBodies3D::applyImpulse(BodyId id, const V3& impulse, const V3& at, bool wake) {
    const int i = indexOf(id);
    if (i < 0) return false;
    RigidBody3D& b = _bodies[(size_t)i];
+   if (!wake && b.asleep) return false;
    b.velocity += impulse * b.invMass;
    b.angularVelocity += b.invInertiaWorld * (at - b.position).cross(impulse);
-   wakeAt((size_t)i);
+   if (wake) wakeAt((size_t)i);
    return true;
 }
 

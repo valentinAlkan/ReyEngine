@@ -168,6 +168,7 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/RigidBodies3D.cpp
     src/physics3d/Structure3D.cpp
     src/physics3d/NavGrid3D.cpp
+    src/physics3d/Vehicle3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -186,6 +187,7 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/RigidBodies3D.cpp src/physics3d/RigidBodies3D.h
     src/physics3d/Structure3D.cpp src/physics3d/Structure3D.h
     src/physics3d/NavGrid3D.cpp src/physics3d/NavGrid3D.h
+    src/physics3d/Vehicle3D.cpp src/physics3d/Vehicle3D.h
     src/math/ReyMath3D.h
 )
 
@@ -530,6 +532,11 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyCharacterController3DTest test/unit/characterController3dTest.cpp)
     target_link_libraries(ReyCharacterController3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyCharacterController3DTest COMMAND ReyCharacterController3DTest)
+    # a wheeled vehicle: settling, driving, shifting, braking, turning, climbing, kerbs, righting, determinism
+    add_executable(ReyVehicle3DTest test/unit/vehicle3dTest.cpp)
+    target_link_libraries(ReyVehicle3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyVehicle3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyVehicle3DTest COMMAND ReyVehicle3DTest)
 endif()
 
 ##########################################

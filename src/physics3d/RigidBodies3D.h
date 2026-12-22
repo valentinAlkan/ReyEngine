@@ -24,6 +24,13 @@ namespace ReyEngine::Physics3D {
       /// and nothing pushes it. It doesn't fall, or meet the static world or other kinematic bodies.
       bool kinematic = false;
       uint32_t group = 0;              //bodies of the same group (not 0) pass through each other
+      /// (not 0) its mass, whatever its parts' volume and density (a vehicle: its parts are its shape, not its weight)
+      float mass = 0;
+      /// its centre of mass here (in the world, as it starts), not its parts' middle (a vehicle's is low: its frame,
+      /// engine and axles are heavy, its cab and bed hollow); its inertia's then about this point
+      std::optional<V3> centreOfMass;
+      /// its inertia scaled about each of the world's axes as it starts (a vehicle made harder to roll than its shape is)
+      V3 inertiaScale{1, 1, 1};
    };
 
    /// which joint: given when it's added, never reused
@@ -157,8 +164,9 @@ namespace ReyEngine::Physics3D {
 
       /// set going (it wakes)
       bool setVelocity(BodyId id, const V3& velocity, const V3& angularVelocity);
-      /// an impulse (newton seconds) at a point of it, in the world (it wakes)
-      bool applyImpulse(BodyId id, const V3& impulse, const V3& at);
+      /// An impulse (newton seconds) at a point of it, in the world: it wakes. Unless wake is false: then it's given only
+      /// to a body that's awake, and doesn't keep it awake (a vehicle's springs, holding it up, mustn't stop it sleeping).
+      bool applyImpulse(BodyId id, const V3& impulse, const V3& at, bool wake = true);
       void wake(BodyId id);
       /// put in another group (0: none): from now it meets what it passed through, and passes through the rest of that group
       bool setGroup(BodyId id, uint32_t group);
@@ -166,6 +174,9 @@ namespace ReyEngine::Physics3D {
       /// end of the next step, dt seconds on (its velocity on the way is what the bodies it meets feel). dt 0: put there
       /// at once, still. Not moved before a step, it stays put, still.
       bool moveKinematic(BodyId id, const Mat3& rotation, const V3& translation, float dt);
+      /// A body put somewhere at once (its parts, as they were added, turned by rotation and then moved by translation),
+      /// moving so, awake: a vehicle set back on its wheels, say. False if there's no such body.
+      bool place(BodyId id, const Mat3& rotation, const V3& translation, const V3& velocity = {}, const V3& angularVelocity = {});
       /// every body in or touching a box: as when the static world's changed there
       void wake(const Aabb& region);
 
