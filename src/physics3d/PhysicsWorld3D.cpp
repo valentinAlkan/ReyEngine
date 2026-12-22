@@ -122,7 +122,56 @@ bool PhysicsWorld3D::moveShape(ColliderId id, const Capsule& capsule) {return mo
 bool PhysicsWorld3D::moveShape(ColliderId id, const Obb& box) {return moveShape(id, std::variant<Capsule, Obb>(box));}
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void PhysicsWorld3D::place(MovingMesh& mesh) {
+   // the world's box about its own: its corners turned
+   mesh.bounds = Aabb();
+   const Aabb own = mesh.tree.bounds();
+   if (own.empty()) return;
+   for (int i = 0; i < 8; i++) mesh.bounds.add(mesh.pose.toWorld({i & 1 ? own.hi.x : own.lo.x, i & 2 ? own.hi.y : own.lo.y, i & 4 ? own.hi.z : own.lo.z}));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+PhysicsWorld3D::MovingMesh* PhysicsWorld3D::findMoving(ColliderId id) {
+   auto it = std::find_if(_moving.begin(), _moving.end(), [id](const MovingMesh& m){return m.id == id;});
+   return it == _moving.end() ? nullptr : &*it;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ColliderId PhysicsWorld3D::addMovingMesh(std::vector<Triangle> local, const MeshPose& pose, uint32_t layers, uint64_t tag) {
+   const ColliderId id = _nextId++;
+   _moving.push_back({id, layers, tag, {}, {}, pose, {}});
+   replaceMovingMesh(id, std::move(local));
+   return id;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::poseMovingMesh(ColliderId id, const MeshPose& pose) {
+   MovingMesh* mesh = findMoving(id);
+   if (!mesh) return false;
+   mesh->pose = pose;
+   place(*mesh);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::replaceMovingMesh(ColliderId id, std::vector<Triangle> local) {
+   MovingMesh* mesh = findMoving(id);
+   if (!mesh) return false;
+   mesh->local = std::move(local);
+   std::vector<Aabb> boxes;
+   boxes.reserve(mesh->local.size());
+   for (const Triangle& t : mesh->local) boxes.push_back(t.bounds());
+   mesh->tree.build(boxes);
+   place(*mesh);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool PhysicsWorld3D::remove(ColliderId id) {
+   if (auto mesh = std::find_if(_moving.begin(), _moving.end(), [id](const MovingMesh& m){return m.id == id;}); mesh != _moving.end()) {
+      _moving.erase(mesh);
+      return true;
+   }
    if (auto shape = std::find_if(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;}); shape != _shapes.end()) {
       _shapes.erase(shape);
       return true;
@@ -147,6 +196,7 @@ bool PhysicsWorld3D::remove(ColliderId id) {
 void PhysicsWorld3D::clear() {
    _colliders.clear();
    _shapes.clear();
+   _moving.clear();
    _triangles.clear();
    _owners.clear();
    _tree.clear();
@@ -158,7 +208,8 @@ void PhysicsWorld3D::clear() {
 /////////////////////////////////////////////////////////////////////////////////////////
 bool PhysicsWorld3D::contains(ColliderId id) const {
    return std::any_of(_colliders.begin(), _colliders.end(), [id](const Collider& c){return c.id == id;})
-       || std::any_of(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;});
+       || std::any_of(_shapes.begin(), _shapes.end(), [id](const Shape& s){return s.id == id;})
+       || std::any_of(_moving.begin(), _moving.end(), [id](const MovingMesh& m){return m.id == id;});
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -265,8 +316,28 @@ std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direct
       const Collider& owner = ownerOf(hitTriangle);
       hit = RayHit{*nearest, origin + direction * *nearest, normal, owner.id, owner.tag, hitTriangle};
    }
-   // then the shapes, nearer than that: one by one, in the order they were added (the first wins a tie)
+   // then the moving meshes, nearer than that: the ray in each one's own space (its length the same: it's only turned)
    float reach = hit ? hit->distance : maxDistance;
+   for (const MovingMesh& mesh : _moving) {
+      if (!(mesh.layers & mask) || !mesh.bounds.rayRange(origin, direction, reach)) continue;
+      const V3 from = mesh.pose.toLocal(origin), along = mesh.pose.unturn(direction);
+      uint32_t which = 0;
+      std::optional<float> nearest;
+      (void)mesh.tree.raycast(from, along, reach, [&](uint32_t t, float maxT) -> std::optional<float> {
+         auto met = rayTriangle(from, along, mesh.local[t], maxT);
+         if (met && (!nearest || *met < *nearest || (*met == *nearest && t < which))) {
+            nearest = met;
+            which = t;
+         }
+         return met;
+      });
+      if (!nearest || *nearest >= reach) continue;
+      reach = *nearest;
+      V3 normal = mesh.pose.turn(mesh.local[which].normal());
+      if (normal.dot(direction) > 0) normal = -normal;
+      hit = RayHit{*nearest, origin + direction * *nearest, normal, mesh.id, mesh.tag, NO_TRIANGLE};
+   }
+   // then the shapes, nearer than that: one by one, in the order they were added (the first wins a tie)
    for (const Shape& shape : _shapes) {
       if (!(shape.layers & mask) || !shape.bounds.rayRange(origin, direction, reach)) continue;
       auto met = std::visit([&](const auto& g){
@@ -297,6 +368,27 @@ std::vector<WorldContact> PhysicsWorld3D::contacts(const Capsule& capsule, uint3
          found.push_back(c);
       }
    }
+   // then the moving meshes': the capsule in each one's own space, what it meets turned back into the world
+   const Aabb box = capsule.bounds();
+   for (const MovingMesh& mesh : _moving) {
+      if (!(mesh.layers & mask) || !mesh.bounds.overlaps(box)) continue;
+      const Capsule local{mesh.pose.toLocal(capsule.a), mesh.pose.toLocal(capsule.b), capsule.radius};
+      std::vector<uint32_t> in;
+      mesh.tree.query(local.bounds(), [&in](uint32_t t){in.push_back(t);});
+      std::sort(in.begin(), in.end());
+      for (uint32_t t : in) {
+         if (auto contact = capsuleTriangleContact(local, mesh.local[t])) {
+            WorldContact c;
+            c.normal = mesh.pose.turn(contact->normal);
+            c.depth = contact->depth;
+            c.point = mesh.pose.toWorld(contact->point);
+            c.faceNormal = mesh.pose.turn(contact->faceNormal);
+            c.collider = mesh.id;
+            c.tag = mesh.tag;
+            found.push_back(c);
+         }
+      }
+   }
    return found;
 }
 
@@ -305,6 +397,16 @@ bool PhysicsWorld3D::overlaps(const Capsule& capsule, uint32_t mask) const {
    // (as contacts would find any, but only whether, so no further than the first)
    rebuildIfNeeded();
    const Aabb box = capsule.bounds();
+   for (const MovingMesh& mesh : _moving) {
+      if (!(mesh.layers & mask) || !mesh.bounds.overlaps(box)) continue;
+      const V3 a = mesh.pose.toLocal(capsule.a), b = mesh.pose.toLocal(capsule.b);
+      Aabb local;
+      local.add(a);
+      local.add(b);
+      if (mesh.tree.any(local.grown(capsule.radius), [&](uint32_t t){
+         return closestPointsSegmentTriangle(a, b, mesh.local[t]).distanceSquared < capsule.radius * capsule.radius;
+      })) return true;
+   }
    return _tree.any(box, [&](uint32_t c){
       const Collider& collider = _colliders[c];
       if (!(collider.layers & mask)) return false;

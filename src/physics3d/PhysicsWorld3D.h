@@ -14,7 +14,7 @@ namespace ReyEngine::Physics3D {
    constexpr uint32_t ALL_LAYERS = 0xffffffff;
    constexpr uint32_t DEFAULT_LAYER = 1;
    /// RayHit::triangle when what was hit is a shape, not triangles
-   constexpr uint32_t NO_TRIANGLE = 0xffffffff;
+   constexpr uint32_t NO_TRIANGLE = 0xffffffff; //(and a moving mesh)
 
    /// where a ray struck something
    struct RayHit {
@@ -24,6 +24,17 @@ namespace ReyEngine::Physics3D {
       ColliderId collider = NO_COLLIDER;
       uint64_t tag = 0;    //whatever the game gave the collider
       uint32_t triangle = 0; //which of the world's triangles (NO_TRIANGLE: a shape)
+   };
+
+   /// Where a moving mesh is: its own axes (unit vectors at right angles, in the world) and where its origin is. A point of
+   /// it is origin + axes[0] * x + axes[1] * y + axes[2] * z.
+   struct MeshPose {
+      std::array<V3, 3> axes{V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
+      V3 origin;
+      [[nodiscard]] V3 toWorld(const V3& p) const {return origin + turn(p);}
+      [[nodiscard]] V3 turn(const V3& v) const {return axes[0] * v.x + axes[1] * v.y + axes[2] * v.z;}
+      [[nodiscard]] V3 toLocal(const V3& p) const {return unturn(p - origin);}
+      [[nodiscard]] V3 unturn(const V3& v) const {return {axes[0].dot(v), axes[1].dot(v), axes[2].dot(v)};}
    };
 
    /// where a capsule overlaps something
@@ -41,6 +52,11 @@ namespace ReyEngine::Physics3D {
    /// that tree of colliders (at the next query), so a level of thousands of triangles changes cheaply. Shapes (capsules, turned boxes) are moved by the game as often as
    /// it likes, cheaply: a body's hit zones, say. For now shapes are met by raycasts only: capsule contacts and overlaps
    /// (a character walking) pass through them. Rigid bodies (RigidBodies3D) collide with its static triangles.
+   ///
+   /// Moving meshes are a third kind: triangles in their own space, posed by the game as often as it likes (a vehicle's
+   /// shape, following its rigid body). They're solid: rays, capsule contacts and overlaps all meet them, after the
+   /// static triangles. Posing or changing one doesn't count as a change to the static world (staticRevision), and
+   /// rigid bodies don't meet them (a body would meet its own copy).
    class PhysicsWorld3D {
    public:
       /// triangles, in world space, as one collider
@@ -64,6 +80,13 @@ namespace ReyEngine::Physics3D {
       bool moveShape(ColliderId id, const Capsule& capsule);
       bool moveShape(ColliderId id, const Obb& box);
       [[nodiscard]] size_t shapeCount() const {return _shapes.size();}
+      /// a moving mesh: triangles in its own space, posed so (see MeshPose)
+      ColliderId addMovingMesh(std::vector<Triangle> local, const MeshPose& pose, uint32_t layers = DEFAULT_LAYER, uint64_t tag = 0);
+      /// put a moving mesh somewhere else; false if there's no such moving mesh
+      bool poseMovingMesh(ColliderId id, const MeshPose& pose);
+      /// give a moving mesh other triangles (in its own space), keeping its pose; false if there's no such moving mesh
+      bool replaceMovingMesh(ColliderId id, std::vector<Triangle> local);
+      [[nodiscard]] size_t movingMeshCount() const {return _moving.size();}
       /// take a collider (static or a shape) out; false if there's no such collider
       bool remove(ColliderId id);
       void clear();
@@ -120,8 +143,21 @@ namespace ReyEngine::Physics3D {
       ColliderId addShape(std::variant<Capsule, Obb> geometry, uint32_t layers, uint64_t tag);
       bool moveShape(ColliderId id, std::variant<Capsule, Obb> geometry);
 
+      struct MovingMesh {
+         ColliderId id;
+         uint32_t layers;
+         uint64_t tag;
+         std::vector<Triangle> local;
+         Bvh3D tree;        //of its triangles, in its own space
+         MeshPose pose;
+         Aabb bounds;       //in the world, as it's posed
+      };
+      static void place(MovingMesh& mesh);
+      MovingMesh* findMoving(ColliderId id);
+
       std::vector<Collider> _colliders;
-      std::vector<Shape> _shapes; //in the order they were added
+      std::vector<Shape> _shapes;
+      std::vector<MovingMesh> _moving; //in the order they were added //in the order they were added
       std::vector<Triangle> _triangles;
       std::vector<TriangleOwner> _owners;
       ColliderId _nextId = 1;

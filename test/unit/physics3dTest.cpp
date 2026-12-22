@@ -278,5 +278,58 @@ int main(){
       auto hit = world.raycast({0, 0, 0}, {0, 0, -1}, 50);
       CHECK(hit && hit->collider == first);
    }
+   {  // moving meshes: posed anywhere, met by rays, capsule contacts and overlaps as a static copy posed so would be,
+      // without counting as a change to the static world
+      const auto cube = boxTriangles({-1, -0.5f, -2}, {1, 0.5f, 2});
+      const float c = 0.8f, s = 0.6f; //(turned about y)
+      MeshPose pose;
+      pose.axes = {V3(c, 0, -s), V3(0, 1, 0), V3(s, 0, c)};
+      pose.origin = {3, 1, -4};
+      std::vector<Triangle> placed;
+      for (const Triangle& t : cube) placed.push_back({pose.toWorld(t.a), pose.toWorld(t.b), pose.toWorld(t.c)});
+      PhysicsWorld3D moving, still;
+      moving.addStaticBox(Aabb({-20, -1, -20}, {20, 0, 20}));
+      still.addStaticBox(Aabb({-20, -1, -20}, {20, 0, 20}));
+      const uint64_t before = moving.staticRevision();
+      const ColliderId mesh = moving.addMovingMesh({cube.begin(), cube.end()}, MeshPose{}, 4, 77);
+      CHECK(moving.poseMovingMesh(mesh, pose));
+      CHECK(moving.staticRevision() == before && moving.movingMeshCount() == 1);
+      still.addStaticMesh(placed, 4, 77);
+      bool same = true;
+      for (int i = 0; i < 400; i++) {
+         const V3 from = randomPoint(8) + V3(3, 3, -4), to = randomPoint(4) + V3(3, 1, -4);
+         const V3 way = (to - from).normalize().value_or(V3(0, -1, 0));
+         const auto a = moving.raycast(from, way, 30), b = still.raycast(from, way, 30);
+         same = same && a.has_value() == b.has_value();
+         if (a && b) same = same && near(a->distance, b->distance, 1e-4) && nearV(a->normal, b->normal, 1e-3f) && a->tag == b->tag;
+         const Capsule cap{from * 0.3f + to * 0.7f, from * 0.3f + to * 0.7f + V3(0, 1, 0), 0.4f};
+         same = same && moving.overlaps(cap) == still.overlaps(cap) && moving.overlaps(cap, 1) == still.overlaps(cap, 1);
+         const auto ca = moving.contacts(cap), cb = still.contacts(cap);
+         same = same && ca.size() == cb.size();
+         if (ca.size() == cb.size()) {
+            float da = 0, db = 0;
+            for (const auto& x : ca) da += x.depth;
+            for (const auto& x : cb) db += x.depth;
+            same = same && near(da, db, 1e-3);
+         }
+      }
+      CHECK(same);
+      auto hit = moving.raycast({3, 10, -4}, {0, -1, 0}, 20);
+      CHECK(hit && hit->collider == mesh && hit->tag == 77 && near(hit->point.y, 1.5f, 1e-4) && hit->triangle == NO_TRIANGLE);
+      hit = moving.raycast({3, 10, -4}, {0, -1, 0}, 20, 1); //(not in the mask: the ground)
+      CHECK(hit && hit->collider != mesh && near(hit->point.y, 0, 1e-4));
+      // moved away, then given other triangles, then gone
+      MeshPose away = pose;
+      away.origin = {-10, 1, 10};
+      CHECK(moving.poseMovingMesh(mesh, away));
+      CHECK(!moving.overlaps(Capsule{{3, 0.5f, -4}, {3, 1.5f, -4}, 0.3f}, 4));
+      CHECK(moving.overlaps(Capsule{{-10, 0.5f, 10}, {-10, 1.5f, 10}, 0.3f}, 4));
+      const auto small = boxTriangles({-0.1f, -0.1f, -0.1f}, {0.1f, 0.1f, 0.1f});
+      CHECK(moving.replaceMovingMesh(mesh, {small.begin(), small.end()}));
+      CHECK(!moving.overlaps(Capsule{{-10, 1.5f, 10.8f}, {-10, 2.5f, 10.8f}, 0.3f}, 4));
+      CHECK(moving.staticRevision() == before && moving.contains(mesh));
+      CHECK(moving.remove(mesh) && !moving.contains(mesh) && moving.movingMeshCount() == 0);
+      CHECK(!moving.poseMovingMesh(mesh, pose));
+   }
    return UnitTest::result();
 }

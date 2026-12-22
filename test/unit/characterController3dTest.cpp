@@ -294,5 +294,25 @@ int main(){
       const V3 a = run(), b = run();
       CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
    }
+   {  // a moving mesh (a vehicle's shape) is solid: walked into, stood on, and it shoves a body it moves into
+      auto world = flatWorld();
+      const auto box = boxTriangles({-1, 0, -2}, {1, 1.5f, 2});
+      MeshPose pose;
+      pose.origin = {0, 0, -5};
+      const ColliderId truck = world.addMovingMesh({box.begin(), box.end()}, pose);
+      Walker w(world, {0, 0, 0});
+      w.run({0, 0, -5}, 2);
+      CHECK(near(w.feet().z, -2.6f, 0.02) && w.last.hitWall); //stopped by its side (0.4 off it)
+      Walker on(world, {0, 3, -5});
+      on.run({}, 1);
+      CHECK(on.body.isOnGround() && near(on.feet().y, 1.5f, 0.02)); //standing on it
+      // it moves into the first: pushed out as it walks
+      for (int i = 0; i < 60; i++) {
+         pose.origin.z += 0.01f;
+         world.poseMovingMesh(truck, pose);
+         w.run({}, STEP);
+      }
+      CHECK(w.feet().z > -2.0f && !world.overlaps(w.body.capsuleAt(w.feet())));
+   }
    return UnitTest::result();
 }
