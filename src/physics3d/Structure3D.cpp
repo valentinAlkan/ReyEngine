@@ -166,7 +166,7 @@ float ReyEngine::Physics3D::jointLoad(const CellJoint& k, const V3& force, const
 /////////////////////////////////////////////////////////////////////////////////////////
 StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
                                           const Strength& strength, const std::vector<PointLoad>& loads, const V3& gravity,
-                                          const std::vector<Aabb>& heldAt) {
+                                          const std::vector<Aabb>& heldAt, bool everyJoint) {
    StressResult out;
    const auto& cells = solid.getCells();
    const auto& joints = solid.getJoints();
@@ -279,6 +279,10 @@ StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, cons
          const float squeeze = std::max(0.f, mid + spread), pull = std::max(0.f, -(mid - spread));
          const float ratio = std::max({pull / strength.tensile, squeeze / strength.compressive, across / strength.shear});
          out.worst = std::max(out.worst, ratio);
+         if (everyJoint) {
+            if (within >= 0) out.each.push_back({(uint32_t)within, (uint32_t)within, ratio, centre, plane.normal, area});
+            else out.each.push_back({owner[s], k->cell, ratio, k->at, k->normal, k->area});
+         }
          if (ratio <= 1) continue;
          if (within >= 0) out.overloaded.push_back({(uint32_t)within, (uint32_t)within, ratio, true, plane});
          else out.overloaded.push_back({owner[s], k->cell, ratio});
@@ -441,5 +445,15 @@ StressResult ReyEngine::Physics3D::stress(const DestructibleSolid3D& solid, cons
    out.overloaded.erase(std::unique(out.overloaded.begin(), out.overloaded.end(), [](const Overload& a, const Overload& b){
       return a.a == b.a && a.b == b.b && a.within == b.within;
    }), out.overloaded.end());
+   if (everyJoint) {
+      // each once (a joint can be in more than one cut, and seen from either side), at its most
+      for (JointStress& j : out.each) if (j.b < j.a) std::swap(j.a, j.b);
+      std::sort(out.each.begin(), out.each.end(), [](const JointStress& a, const JointStress& b){
+         return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.ratio > b.ratio;
+      });
+      out.each.erase(std::unique(out.each.begin(), out.each.end(), [](const JointStress& a, const JointStress& b){
+         return a.a == b.a && a.b == b.b;
+      }), out.each.end());
+   }
    return out;
 }

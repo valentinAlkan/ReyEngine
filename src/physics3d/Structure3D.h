@@ -73,9 +73,18 @@ namespace ReyEngine::Physics3D {
       bool within = false;
       Plane section{};
    };
+   /// how loaded a joint (or a cell's own section) was, over its strength (asked for: to be looked at)
+   struct JointStress {
+      uint32_t a, b;     //(a == b: a cell's own section)
+      float ratio;
+      V3 at, normal;     //the joint's middle, or the section's
+      float area;
+   };
    struct StressResult {
       std::vector<Overload> overloaded;
       float worst = 0; //the most any joint was loaded, over its strength
+      /// (if asked for: every joint checked, each once, at the most it was loaded)
+      std::vector<JointStress> each;
    };
 
    /// How loaded a joint is (its stress over its strength, the worst way: 1 is as much as it can take) by a force through
@@ -96,5 +105,6 @@ namespace ReyEngine::Physics3D {
    /// by nothing carry nothing here (they fall).
    [[nodiscard]] StressResult stress(const DestructibleSolid3D& solid, const std::vector<char>& supported, float density,
                                      const Strength& strength, const std::vector<PointLoad>& loads = {},
-                                     const V3& gravity = V3(0, -9.81f, 0), const std::vector<Aabb>& heldAt = {});
+                                     const V3& gravity = V3(0, -9.81f, 0), const std::vector<Aabb>& heldAt = {},
+                                     bool everyJoint = false);
 }
