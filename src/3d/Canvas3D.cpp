@@ -786,7 +786,13 @@ void Canvas3D::renderDeferred(RenderContext3D& context, std::vector<Deferred3D>&
       rlDrawRenderBatchActive();
    };
    // decals: what they look like, each over the last; then their depth alone, so they hide what's under them from the rest
-   for (auto d = deferred.begin(); d != firstOther; ++d) draw(*d);
+   // (blended by their alpha, so an edge can fade out; the scene's own alpha left whole, as for what's see-through below)
+   if (firstOther != deferred.begin()) {
+      rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ONE, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+      BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+      for (auto d = deferred.begin(); d != firstOther; ++d) draw(*d);
+      EndBlendMode();
+   }
    if (firstOther != deferred.begin()) {
       rlEnableDepthMask();
       rlColorMask(false, false, false, false);
