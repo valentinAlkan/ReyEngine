@@ -203,7 +203,7 @@ vec3 bent(vec3 p, inout vec3 n) {
    constexpr char SKINNED_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 64
+#define MAX_PARTS 254
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
@@ -249,7 +249,7 @@ void main() {
    constexpr char SKINNED_FLAT_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 64
+#define MAX_PARTS 254
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
@@ -300,7 +300,7 @@ void main() {
    constexpr char SKINNED_DEPTH_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 64
+#define MAX_PARTS 254
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
