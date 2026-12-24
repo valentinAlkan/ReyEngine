@@ -169,6 +169,7 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/Structure3D.cpp
     src/physics3d/NavGrid3D.cpp
     src/physics3d/Vehicle3D.cpp
+    src/physics3d/Crumple3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -188,6 +189,7 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/Structure3D.cpp src/physics3d/Structure3D.h
     src/physics3d/NavGrid3D.cpp src/physics3d/NavGrid3D.h
     src/physics3d/Vehicle3D.cpp src/physics3d/Vehicle3D.h
+    src/physics3d/Crumple3D.cpp src/physics3d/Crumple3D.h
     src/math/ReyMath3D.h
 )
 
@@ -537,6 +539,11 @@ if(REY_ENABLE_UNIT_TESTS)
     target_link_libraries(ReyVehicle3DTest PRIVATE ReyEngineComponentPhysics3D)
     target_compile_options(ReyVehicle3DTest PRIVATE -ffp-contract=off)
     add_test(NAME ReyVehicle3DTest COMMAND ReyVehicle3DTest)
+    # a lattice that crumples: energy taken giving way, deeper the faster, only where weak, poles, rigid motion out, the grid
+    add_executable(ReyCrumple3DTest test/unit/crumple3dTest.cpp)
+    target_link_libraries(ReyCrumple3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyCrumple3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyCrumple3DTest COMMAND ReyCrumple3DTest)
 endif()
 
 ##########################################
