@@ -215,6 +215,7 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
          SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_8X);
       }
       model->_texture = std::make_shared<ReyTexture>(texture);
+      model->_atlasImages = sizes;
       model->_mergedMaterial = std::make_shared<ReyMaterial>();
       model->_mergedMaterial->setTexture(model->_texture);
       moved.meshes = data.meshes;

@@ -41,6 +41,8 @@ namespace ReyEngine {
       [[nodiscard]] const std::vector<Part>& getParts() const {return _parts;}
       /// its texture (every textured part's material has it), or none
       [[nodiscard]] const std::shared_ptr<ReyTexture>& getTexture() const {return _texture;}
+      /// where a texture coordinate in one of its images (SkinnedMeshData::image; none: the white) is in its texture
+      [[nodiscard]] std::array<float, 2> textureCoordinate(int image, std::array<float, 2> uv) const {return atlasCoordinate(_atlasImages, image, uv);}
       /// Every part in one mesh, in order, each vertex's part its colour's red channel, to be drawn in one go
       /// (RenderContext3D::drawSkinnedParts); null if there are too many parts or vertices for that, or parts without normals.
       [[nodiscard]] const std::shared_ptr<ReyMesh>& getMergedMesh() const {return _merged;}
@@ -65,6 +67,7 @@ namespace ReyEngine {
       std::vector<Part> _parts;
       std::shared_ptr<ReyMesh> _merged;
       std::shared_ptr<ReyTexture> _texture;
+      std::vector<std::array<int, 2>> _atlasImages; //(each image's size, as they're put in the texture)
       std::shared_ptr<ReyMaterial> _mergedMaterial; //(white, with the texture: what the merged mesh is drawn with)
       Box<float> _bounds;
       friend class SkinnedModelInstance3D;
