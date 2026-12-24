@@ -850,5 +850,19 @@ int main(){
       CHECK(fine);
       CHECK(bodies.awakeCount() == 0);
    }
-   return UnitTest::result();
+   {  // reshaped (a vehicle crumpled): its new parts are what it meets, its mass and inertia as they were
+      PhysicsWorld3D world;
+      RigidBodies3D bodies(&world);
+      BodyDef def;
+      def.parts.push_back(ConvexHull3D::box({1, 0.5f, 2}, {0, 3, 0}));
+      def.mass = 1000;
+      const BodyId id = bodies.add(def);
+      const RigidBody3D before = *bodies.find(id);
+      CHECK(bodies.reshape(id, {ConvexHull3D::box({1, 0.5f, 1.5f}, {0, 0, 0.5f})}));
+      const RigidBody3D& after = *bodies.find(id);
+      CHECK(near(after.bounds.lo.z, before.position.z - 1, 1e-4f));
+      CHECK(near(after.bounds.hi.z, before.position.z + 2, 1e-4f));
+      CHECK(after.mass == before.mass && after.invInertia.r0.x == before.invInertia.r0.x);
+      CHECK(!bodies.reshape(id, {}));
+   }   return UnitTest::result();
 }

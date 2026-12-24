@@ -181,6 +181,19 @@ bool RigidBodies3D::place(BodyId id, const Mat3& rotation, const V3& translation
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::reshape(BodyId id, std::vector<ConvexHull3D> parts) {
+   const int i = indexOf(id);
+   if (i < 0 || parts.empty()) return false;
+   RigidBody3D& b = _bodies[(size_t)i];
+   b.parts = std::move(parts);
+   b.worldParts.clear();
+   refresh(b);
+   std::erase_if(_cache, [id](const Cached& c){return c.key.a == id || c.key.b == id;}); //(where it touched is no good)
+   wakeAt((size_t)i);
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool RigidBodies3D::moveKinematic(BodyId id, const Mat3& rotation, const V3& translation, float dt) {
    const int i = indexOf(id);
    if (i < 0 || !_bodies[(size_t)i].kinematic) return false;

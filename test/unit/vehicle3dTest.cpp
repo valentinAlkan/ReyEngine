@@ -214,5 +214,20 @@ int main(){
       const V3 a = drive(), b = drive();
       CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
    }
-   return UnitTest::result();
+   {  // its front wheels knocked out of line (toed right: a bent rack) pull it right, driving straight with the wheel held
+      Truck straight, toed;
+      flat(straight.world);
+      flat(toed.world);
+      straight.build({0, 0, 0});
+      toed.build({0, 0, 0});
+      toed.vehicle->setWheelToe(0, 0.03f);
+      toed.vehicle->setWheelToe(1, 0.03f);
+      CHECK(toed.vehicle->wheelToe(0) == 0.03f);
+      straight.run({}, 0.5f);
+      toed.run({}, 0.5f);
+      straight.run({0.6f, 0, false}, 6);
+      toed.run({0.6f, 0, false}, 6);
+      std::printf("toed 0.03 rad: %.2f m to the side in 6 s (straight %.2f); %.1f m on, %.1f m/s, heading %.3f\n", toed.body().position.x, straight.body().position.x, -toed.body().position.z, toed.vehicle->speed(), std::atan2(toed.forward().x, -toed.forward().z));
+      CHECK(toed.body().position.x > straight.body().position.x + 5);
+   }   return UnitTest::result();
 }

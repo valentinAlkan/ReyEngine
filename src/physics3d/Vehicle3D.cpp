@@ -42,6 +42,7 @@ Vehicle3D::Vehicle3D(BodyId body, VehicleTuning tuning, std::vector<WheelDef> wh
 , _wheels(_defs.size())
 , _gripScale(_defs.size(), 1.f)
 , _dragScale(_defs.size(), 1.f)
+, _toe(_defs.size(), 0.f)
 , _rpm(_tuning.idleRpm)
 {
    for (size_t i = 0; i < _defs.size(); i++) _wheels[i].extension = _defs[i].travel;
@@ -192,7 +193,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    for (size_t i = 0; i < _defs.size(); i++) {
       const WheelDef& d = _defs[i];
       WheelState& w = _wheels[i];
-      w.steer = d.steers ? _steer : 0;
+      w.steer = (d.steers ? _steer : 0) + _toe[i];
       const V3 mount = b->toWorld(d.mount);
       const V3 wf = fwd * DMath::cos(w.steer) + right * DMath::sin(w.steer);
       const V3 wr = wf.cross(up);
@@ -346,15 +347,17 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    const size_t touching = wheelsTouching();
    if (touching >= 2 && speed > 2) {
       // turning faster than its wheels steer it (a slide, a spin): that much more is damped
-      float front = 0, back = 0;
+      // (its wheels knocked out of line steer it too: the front's toe as steering, the back's against it)
+      float front = 0, back = 0, frontToe = 0, backToe = 0;
       int fronts = 0, backs = 0;
-      for (const WheelDef& d : _defs) {
-         const float at = d.mount.dot(t.forward);
-         if (d.steers) {front += at; fronts++;} else {back += at; backs++;}
+      for (size_t i = 0; i < _defs.size(); i++) {
+         const float at = _defs[i].mount.dot(t.forward);
+         if (_defs[i].steers) {front += at; frontToe += _toe[i]; fronts++;} else {back += at; backToe += _toe[i]; backs++;}
       }
       const float wheelbase = fronts && backs ? std::max(std::fabs(front / (float)fronts - back / (float)backs), 1.f) : 3.f;
+      const float steer = _steer + (fronts ? frontToe / (float)fronts : 0.f) - (backs ? backToe / (float)backs : 0.f);
       const float yaw = b->angularVelocity.dot(up);
-      const float steered = -_speed * DMath::sin(_steer) / DMath::cos(_steer) / wheelbase; //(steering right turns it clockwise, seen from above)
+      const float steered = -_speed * DMath::sin(steer) / DMath::cos(steer) / wheelbase; //(steering right turns it clockwise, seen from above)
       const float excess = yaw - steered;
       if (excess * yaw > 0) turnBy(bodies, _body, *b, spinChange(*b, up, -excess * std::min(1.f, t.yawDamping * dt)));
    } else if (touching == 0) {

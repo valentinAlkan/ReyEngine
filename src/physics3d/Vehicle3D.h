@@ -137,13 +137,17 @@ namespace ReyEngine::Physics3D {
       void setWheelMount(size_t wheel, const V3& mount){if (wheel < _defs.size()) _defs[wheel].mount = mount;}
       /// its rolling resistance, times the tuning's (a flat tyre's dragged)
       void setWheelDrag(size_t wheel, float scale){if (wheel < _dragScale.size()) _dragScale[wheel] = scale;}
+      /// how far a wheel's knocked out of line (radians, to the right, as steering is): turned so always, steering or not
+      /// (a bent suspension arm, a crash), so it scrubs and pulls
+      void setWheelToe(size_t wheel, float radians){if (wheel < _toe.size()) _toe[wheel] = radians;}
+      [[nodiscard]] float wheelToe(size_t wheel) const {return wheel < _toe.size() ? _toe[wheel] : 0.f;}
    private:
       BodyId _body;
       VehicleTuning _tuning;
       std::vector<WheelDef> _defs;
       std::vector<AntiRollBar> _bars;
       std::vector<WheelState> _wheels;
-      std::vector<float> _gripScale, _dragScale;
+      std::vector<float> _gripScale, _dragScale, _toe;
       float _rpm = 0, _steer = 0, _speed = 0, _throttle = 0, _brake = 0, _shifting = 0, _power = 1;
       int _gear = 1;
       [[nodiscard]] float torqueAt(float rpm) const;

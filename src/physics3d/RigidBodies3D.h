@@ -177,6 +177,10 @@ namespace ReyEngine::Physics3D {
       /// A body put somewhere at once (its parts, as they were added, turned by rotation and then moved by translation),
       /// moving so, awake: a vehicle set back on its wheels, say. False if there's no such body.
       bool place(BodyId id, const Mat3& rotation, const V3& translation, const V3& velocity = {}, const V3& angularVelocity = {});
+      /// A body's shape changed (a vehicle crumpled): its parts, in its own space (about its centre of mass, unturned,
+      /// as RigidBody3D::parts are). Its mass, centre of mass and inertia are kept; where it touched is forgotten, and it
+      /// wakes. False if there's no such body, or no parts.
+      bool reshape(BodyId id, std::vector<ConvexHull3D> parts);
       /// every body in or touching a box: as when the static world's changed there
       void wake(const Aabb& region);
 
