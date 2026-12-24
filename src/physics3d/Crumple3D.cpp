@@ -82,6 +82,19 @@ CrumpleGrid CrumpleGrid::over(const std::vector<Aabb>& boxes, float spacing) {
          }
       }
    }
+   // and to the one beyond each neighbour along each axis (so a part crushed flat still holds, rather than folding through
+   // itself: its short beams can swing past each other, these can't without being squeezed)
+   for (int z = 0; z < g.nz; z++) {
+      for (int y = 0; y < g.ny; y++) {
+         for (int x = 0; x < g.nx; x++) {
+            const int32_t a = g.node[g.at(x, y, z)];
+            if (a < 0) continue;
+            if (x + 2 < g.nx && g.node[g.at(x + 2, y, z)] >= 0) g.joins.emplace_back((uint32_t)a, (uint32_t)g.node[g.at(x + 2, y, z)]);
+            if (y + 2 < g.ny && g.node[g.at(x, y + 2, z)] >= 0) g.joins.emplace_back((uint32_t)a, (uint32_t)g.node[g.at(x, y + 2, z)]);
+            if (z + 2 < g.nz && g.node[g.at(x, y, z + 2)] >= 0) g.joins.emplace_back((uint32_t)a, (uint32_t)g.node[g.at(x, y, z + 2)]);
+         }
+      }
+   }
    // each grid point's nearest node
    g.near.assign(g.node.size(), 0);
    for (int z = 0; z < g.nz; z++) {
@@ -139,9 +152,11 @@ Crumple3D::Crumple3D(CrumpleDef def)
       _totalMass += m;
    }
    for (const CrumpleBeam& b : _def.beams) {
-      const float length = (_def.nodes[b.b] - _def.nodes[b.a]).magnitude();
+      const V3 along = _def.nodes[b.b] - _def.nodes[b.a];
+      const float length = along.magnitude();
       _made.push_back(length);
       _rest.push_back(length);
+      _way.push_back(length > 0 ? along / length : V3());
    }
    _torn.assign(_def.beams.size(), false);
 }
@@ -228,6 +243,15 @@ void Crumple3D::substep(float dt) {
       const V3 n = d / length;
       _p[b.a] = _p[b.a] - n * (wa * lambda);
       _p[b.b] = _p[b.b] + n * (wb * lambda);
+      // and never shorter than crushed solid along the way it was made (so it can't turn inside out: one end passing
+      // the other, which a length alone allows, would let what's behind it slip through it)
+      const float span = (_p[b.b] - _p[b.a]).dot(_way[j]);
+      const float least = _made[j] * _def.solid;
+      if (span < least && wa + wb > 0) {
+         const float push = (least - span) / (wa + wb);
+         _p[b.a] = _p[b.a] - _way[j] * (wa * push);
+         _p[b.b] = _p[b.b] + _way[j] * (wb * push);
+      }
    }
    // what struck it: no node past its stop, and one against it held back from sliding along it
    for (size_t i = 0; i < count; i++) {

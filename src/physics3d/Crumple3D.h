@@ -88,6 +88,7 @@ namespace ReyEngine::Physics3D {
       CrumpleDef _def;
       std::vector<V3> _shape;           //as it's bent, rigid motion out
       std::vector<float> _rest, _made;  //each beam's length for good, and as made
+      std::vector<V3> _way;             //each beam's way from its first end to its second, as made
       std::vector<float> _inverse;      //each node's inverse mass
       std::vector<bool> _torn;
       size_t _tornCount = 0;
