@@ -166,6 +166,36 @@ void main() {
 }
 )";
 
+   // A lattice a skinned mesh may be bent by (RenderContext3D::SkinLattice: a vehicle crumpled), shared by the skinning
+   // shaders: grid points latticeStep apart from latticeOrigin (the mesh's own space, as bound), latticeSize of them along
+   // each axis, each's move a texel of latticeMoves (x along x; y, the grid's y and z: y + size.y * z). A vertex is moved
+   // as the 8 grid points about it are (trilinearly; off the grid, as its nearest cell's), its normal turned as the
+   // lattice is bent there (by the inverse transpose of how the move changes along each axis).
+#define SKIN_LATTICE R"(
+uniform int latticeOn;
+uniform sampler2D latticeMoves;
+uniform vec3 latticeOrigin;
+uniform vec3 latticeStep;
+uniform ivec3 latticeSize;
+vec3 latticeMove(ivec3 g) {return texelFetch(latticeMoves, ivec2(g.x, g.y + latticeSize.y * g.z), 0).xyz;}
+vec3 bent(vec3 p, inout vec3 n) {
+    if (latticeOn == 0) return p;
+    vec3 f = clamp((p - latticeOrigin) / latticeStep, vec3(0.0), vec3(latticeSize - 1));
+    ivec3 c = min(ivec3(f), latticeSize - 2);
+    vec3 t = f - vec3(c);
+    vec3 m000 = latticeMove(c), m100 = latticeMove(c + ivec3(1, 0, 0));
+    vec3 m010 = latticeMove(c + ivec3(0, 1, 0)), m110 = latticeMove(c + ivec3(1, 1, 0));
+    vec3 m001 = latticeMove(c + ivec3(0, 0, 1)), m101 = latticeMove(c + ivec3(1, 0, 1));
+    vec3 m011 = latticeMove(c + ivec3(0, 1, 1)), m111 = latticeMove(c + ivec3(1, 1, 1));
+    vec3 move = mix(mix(mix(m000, m100, t.x), mix(m010, m110, t.x), t.y), mix(mix(m001, m101, t.x), mix(m011, m111, t.x), t.y), t.z);
+    vec3 dx = mix(mix(m100 - m000, m110 - m010, t.y), mix(m101 - m001, m111 - m011, t.y), t.z) / latticeStep.x;
+    vec3 dy = mix(mix(m010 - m000, m110 - m100, t.x), mix(m011 - m001, m111 - m101, t.x), t.z) / latticeStep.y;
+    vec3 dz = mix(mix(m001 - m000, m101 - m100, t.x), mix(m011 - m010, m111 - m110, t.x), t.y) / latticeStep.z;
+    mat3 bend = mat3(vec3(1.0, 0.0, 0.0) + dx, vec3(0.0, 1.0, 0.0) + dy, vec3(0.0, 0.0, 1.0) + dz);
+    if (abs(determinant(bend)) > 1e-4) n = normalize(transpose(inverse(bend)) * n);
+    return p + move;
+}
+)"
    // Skinning: each vertex moved by up to four bones' matrices (model from bind), by its weights, before the above.
    // A skinned mesh may be several parts drawn at once (RenderContext3D::drawSkinnedParts): each vertex's part is its
    // colour's red channel, and partColors each part's colour (a negative alpha: not drawn). 255 is no part: white. The
@@ -175,26 +205,8 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
-#define MAX_DENTS 16
-uniform int dentCount;
-uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
-uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
-// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
-// the reach), its normal tilted as the surface is (less the push's gradient along it)
-vec3 dented(vec3 p, inout vec3 n) {
-    vec3 moved = p;
-    vec3 tilt = vec3(0.0);
-    for (int i = 0; i < dentCount; i++) {
-        vec3 d = p - dentAt[i].xyz;
-        float r2 = dentAt[i].w * dentAt[i].w;
-        float k = 1.0 - dot(d, d) / r2;
-        if (k <= 0.0) continue;
-        moved += dentPush[i].xyz * (k * k);
-        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
-    }
-    n = normalize(n - tilt);
-    return moved;
-}
+)" SKIN_LATTICE R"(
+
 in vec3 vertexPosition;
 in vec3 vertexNormal;
 in vec2 vertexTexCoord;
@@ -220,7 +232,7 @@ void main() {
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
     vec3 bound = vertexNormal;
-    vec3 at = dented(vertexPosition, bound);
+    vec3 at = bent(vertexPosition, bound);
     vec4 position = skin * vec4(at, 1.0);
     vec3 normal = mat3(skin) * bound;
     vec4 worldPos = matModel * position;
@@ -239,26 +251,8 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
-#define MAX_DENTS 16
-uniform int dentCount;
-uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
-uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
-// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
-// the reach), its normal tilted as the surface is (less the push's gradient along it)
-vec3 dented(vec3 p, inout vec3 n) {
-    vec3 moved = p;
-    vec3 tilt = vec3(0.0);
-    for (int i = 0; i < dentCount; i++) {
-        vec3 d = p - dentAt[i].xyz;
-        float r2 = dentAt[i].w * dentAt[i].w;
-        float k = 1.0 - dot(d, d) / r2;
-        if (k <= 0.0) continue;
-        moved += dentPush[i].xyz * (k * k);
-        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
-    }
-    n = normalize(n - tilt);
-    return moved;
-}
+)" SKIN_LATTICE R"(
+
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
@@ -279,7 +273,7 @@ void main() {
     fragTexCoord = vertexTexCoord;
     fragColor = tint;
     vec3 n = vec3(0.0, 1.0, 0.0);
-    gl_Position = mvp * (skin * vec4(dented(vertexPosition, n), 1.0));
+    gl_Position = mvp * (skin * vec4(bent(vertexPosition, n), 1.0));
 }
 )";
 
@@ -308,26 +302,8 @@ void main() {
 #define MAX_BONES 128
 #define MAX_PARTS 64
 uniform vec4 partColors[MAX_PARTS];
-#define MAX_DENTS 16
-uniform int dentCount;
-uniform vec4 dentAt[MAX_DENTS];   //xyz: its middle (the mesh's own space, as bound); w: how far it reaches
-uniform vec4 dentPush[MAX_DENTS]; //xyz: how far and which way its middle's pushed
-// dents: each vertex within a dent's reach pushed by it, less further out ((1 - u^2)^2 of its push, u its distance over
-// the reach), its normal tilted as the surface is (less the push's gradient along it)
-vec3 dented(vec3 p, inout vec3 n) {
-    vec3 moved = p;
-    vec3 tilt = vec3(0.0);
-    for (int i = 0; i < dentCount; i++) {
-        vec3 d = p - dentAt[i].xyz;
-        float r2 = dentAt[i].w * dentAt[i].w;
-        float k = 1.0 - dot(d, d) / r2;
-        if (k <= 0.0) continue;
-        moved += dentPush[i].xyz * (k * k);
-        tilt += d * (-4.0 * k / r2 * dot(dentPush[i].xyz, n));
-    }
-    n = normalize(n - tilt);
-    return moved;
-}
+)" SKIN_LATTICE R"(
+
 in vec3 vertexPosition;
 in vec4 vertexColor;
 in vec4 vertexBoneIds;
@@ -348,7 +324,7 @@ void main() {
               + vertexBoneWeights.z * boneMatrices[int(vertexBoneIds.z)]
               + vertexBoneWeights.w * boneMatrices[int(vertexBoneIds.w)];
     vec3 n = vec3(0.0, 1.0, 0.0);
-    vec4 position = skin * vec4(dented(vertexPosition, n), 1.0);
+    vec4 position = skin * vec4(bent(vertexPosition, n), 1.0);
     if (cameraRelative != 0) {
         vec4 worldPos = matModel * position;
         gl_Position = matProjection * vec4(mat3(matView) * (worldPos.xyz - viewPos), 1.0);
@@ -1125,4 +1101,31 @@ void LineBatch3D::addBoxEdges(const Vec3<float>& center, const std::array<Vec3<f
 /////////////////////////////////////////////////////////////////////////////////////////
 void LineBatch3D::addCapsuleEdges(const Vec3<float>& a, const Vec3<float>& b, float radius, const ColorRGBA& color, int slices, int rings) {
    add(Shapes3D::capsuleEdges(a, b, radius, slices, rings), color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::setLattice(const SkinLattice* lattice) const {
+   const Shader shader = _defaultSkinnedShader->getShader();
+   const int on = lattice && lattice->texture && lattice->nx >= 2 && lattice->ny >= 2 && lattice->nz >= 2 ? 1 : 0;
+   const int onAt = _defaultSkinnedShader->location("latticeOn");
+   if (onAt >= 0) SetShaderValue(shader, onAt, &on, SHADER_UNIFORM_INT);
+   if (!on) return;
+   const int size[3] = {lattice->nx, lattice->ny, lattice->nz};
+   const int slot = SKIN_LATTICE_SLOT;
+   const int originAt = _defaultSkinnedShader->location("latticeOrigin"), stepAt = _defaultSkinnedShader->location("latticeStep");
+   const int sizeAt = _defaultSkinnedShader->location("latticeSize"), movesAt = _defaultSkinnedShader->location("latticeMoves");
+   if (originAt >= 0) SetShaderValue(shader, originAt, &lattice->origin, SHADER_UNIFORM_VEC3);
+   if (stepAt >= 0) SetShaderValue(shader, stepAt, &lattice->step, SHADER_UNIFORM_VEC3);
+   if (sizeAt >= 0) SetShaderValue(shader, sizeAt, size, SHADER_UNIFORM_IVEC3);
+   if (movesAt >= 0) SetShaderValue(shader, movesAt, &slot, SHADER_UNIFORM_INT);
+   rlActiveTextureSlot(slot);
+   rlEnableTexture(lattice->texture);
+   rlActiveTextureSlot(0);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::unbindLattice() {
+   rlActiveTextureSlot(SKIN_LATTICE_SLOT);
+   rlDisableTexture();
+   rlActiveTextureSlot(0);
 }

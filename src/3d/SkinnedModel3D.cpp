@@ -239,6 +239,23 @@ void SkinnedModelInstance3D::setPartColor(size_t part, const ColorRGBA& color) {
 /////////////////////////////////////////////////////////////////////////////////////////
 void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
    const auto& parts = _model->getParts();
+   // its lattice uploaded as it's changed (as a float texture, a texel a grid point), drawn with it once it has one
+   if (_latticeChanged) {
+      _latticeChanged = false;
+      const int high = _lattice.ny * _lattice.nz;
+      if (_latticeMoves.empty()) {
+         if (_lattice.texture) rlUnloadTexture(_lattice.texture);
+         _lattice.texture = 0;
+      } else if (_lattice.texture && _latticeSize[0] == _lattice.nx && _latticeSize[1] == high) {
+         rlUpdateTexture(_lattice.texture, 0, 0, _lattice.nx, high, PIXELFORMAT_UNCOMPRESSED_R32G32B32, _latticeMoves.data());
+      } else {
+         if (_lattice.texture) rlUnloadTexture(_lattice.texture);
+         _lattice.texture = rlLoadTexture(_latticeMoves.data(), _lattice.nx, high, PIXELFORMAT_UNCOMPRESSED_R32G32B32, 1);
+         _latticeSize[0] = _lattice.nx;
+         _latticeSize[1] = high;
+      }
+   }
+   const RenderContext3D::SkinLattice* lattice = _lattice.texture ? &_lattice : nullptr;
    // One draw for the whole model where it can be (each part a draw costs about as much as a whole model): each part's
    // colour, as its material's would be, white the material's; only when no part's material is more than a colour.
    static const ReyMaterial white;
@@ -254,11 +271,11 @@ void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
       _partColors[i] = _partVisible[i] ? Vector4{(float)c.r / 255.0f, (float)c.g / 255.0f, (float)c.b / 255.0f, (float)c.a / 255.0f} : Vector4{0, 0, 0, -1};
    }
    if (merged) {
-      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors, _dents);
+      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors, lattice);
    } else {
       for (size_t i = 0; i < parts.size(); i++) {
          if (!_partVisible[i]) continue;
-         context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning, _dents);
+         context.drawSkinnedMesh(*parts[i].mesh, _partMaterial[i] ? *_partMaterial[i] : *parts[i].material, _skinning, lattice);
       }
    }
    if (_showSkeleton) {
@@ -279,4 +296,34 @@ void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
       rlDrawRenderBatchActive();
       rlEnableDepthTest();
    }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+SkinnedModelInstance3D::~SkinnedModelInstance3D() {
+   if (_lattice.texture && IsWindowReady()) rlUnloadTexture(_lattice.texture);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SkinnedModelInstance3D::setLattice(const Vec3<float>& origin, const Vec3<float>& step, int nx, int ny, int nz, const std::vector<Vec3<float>>& moves) {
+   if (nx < 2 || ny < 2 || nz < 2 || moves.size() != (size_t)nx * (size_t)ny * (size_t)nz) {clearLattice(); return;}
+   _lattice.origin = {origin.x, origin.y, origin.z};
+   _lattice.step = {step.x, step.y, step.z};
+   _lattice.nx = nx;
+   _lattice.ny = ny;
+   _lattice.nz = nz;
+   _latticeMoves.clear();
+   _latticeMoves.reserve(moves.size() * 3);
+   for (const auto& m : moves) {
+      _latticeMoves.push_back(m.x);
+      _latticeMoves.push_back(m.y);
+      _latticeMoves.push_back(m.z);
+   }
+   _latticeChanged = true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void SkinnedModelInstance3D::clearLattice() {
+   if (_latticeMoves.empty() && !_lattice.texture) return;
+   _latticeMoves.clear();
+   _latticeChanged = true;
 }

@@ -58,6 +58,9 @@ namespace ReyEngine {
    public:
       REYENGINE_OBJECT(SkinnedModelInstance3D)
       explicit SkinnedModelInstance3D(std::shared_ptr<SkinnedModel3D> model);
+      ~SkinnedModelInstance3D();
+      SkinnedModelInstance3D(const SkinnedModelInstance3D&) = delete;
+      SkinnedModelInstance3D& operator=(const SkinnedModelInstance3D&) = delete;
       [[nodiscard]] const std::shared_ptr<SkinnedModel3D>& getModel() const {return _model;}
       /// the pose to draw: each bone's transform in the model's space (Animator::model, or modelFromLocal)
       void setPose(const std::vector<Animation3D::Mat4>& model);
@@ -70,10 +73,12 @@ namespace ReyEngine {
       void setPartColor(size_t part, const ColorRGBA& color);
       /// back to the model's material
       void resetPartColor(size_t part){_partMaterial.at(part).reset();}
-      /// dents in this instance (as a crash leaves a car's panels), in the model's space as bound: the first
-      /// RenderContext3D::MAX_SKINNED_DENTS drawn
-      void setDents(std::vector<RenderContext3D::SkinDent> dents){_dents = std::move(dents);}
-      [[nodiscard]] const std::vector<RenderContext3D::SkinDent>& getDents() const {return _dents;}
+      /// Bent by a lattice (as a crash leaves a car: RenderContext3D::SkinLattice), in the model's space as bound: grid
+      /// points step apart from origin, nx by ny by nz of them, each moved by its move (x fastest, then y, then z).
+      /// Uploaded as it's next drawn.
+      void setLattice(const Vec3<float>& origin, const Vec3<float>& step, int nx, int ny, int nz, const std::vector<Vec3<float>>& moves);
+      void clearLattice();
+      [[nodiscard]] bool hasLattice() const {return !_latticeMoves.empty();}
       /// Whether models are drawn in one go where they can be (see SkinnedModel3D::getMergedMesh), or part by part: for
       /// checking the two look the same, and timing them. On by default, for all instances.
       static void setMerging(bool merging){_merging = merging;}
@@ -94,7 +99,10 @@ namespace ReyEngine {
       std::vector<std::shared_ptr<ReyMaterial>> _partMaterial; //this instance's own, where it has one
       mutable std::vector<Vector4> _partColors; //(drawing the merged mesh: each part's colour, or hidden)
       bool _showSkeleton = false;
-      std::vector<RenderContext3D::SkinDent> _dents;
+      mutable RenderContext3D::SkinLattice _lattice; //(its texture, once uploaded)
+      std::vector<float> _latticeMoves; //(each grid point's move: x, y, z)
+      mutable bool _latticeChanged = false;
+      mutable int _latticeSize[2] = {0, 0}; //(its texture's, as uploaded)
       static inline bool _merging = true;
    };
 }
