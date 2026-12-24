@@ -56,7 +56,7 @@ namespace {
       return ReyMesh::adopt(mesh, Box<float>(Pos3<float>(low), Size3<float>(high - low)));
    }
 
-   /// every part in one mesh, in order, each vertex's part in its colour's red channel; none if they're too many, of too
+   /// every part in one mesh, in order, each vertex's part in its colour's red (low byte) and green channels; none if they're too many, of too
    /// many vertices for 16 bit indices, or any is without normals (each part's mesh is drawn then)
    std::shared_ptr<ReyMesh> uploadMerged(const std::vector<SkinnedMeshData>& parts){
       if (parts.size() < 2 || parts.size() > RenderContext3D::MAX_SKINNED_PARTS) return {};
@@ -89,7 +89,7 @@ namespace {
             mesh.normals[v * 3] = b.x; mesh.normals[v * 3 + 1] = b.y; mesh.normals[v * 3 + 2] = b.z;
             mesh.texcoords[v * 2] = part.texcoords.empty() ? 0.f : part.texcoords[k][0];
             mesh.texcoords[v * 2 + 1] = part.texcoords.empty() ? 0.f : part.texcoords[k][1];
-            mesh.colors[v * 4] = (unsigned char)p; mesh.colors[v * 4 + 1] = 0; mesh.colors[v * 4 + 2] = 0; mesh.colors[v * 4 + 3] = 255;
+            mesh.colors[v * 4] = (unsigned char)(p & 255); mesh.colors[v * 4 + 1] = (unsigned char)(p >> 8); mesh.colors[v * 4 + 2] = 0; mesh.colors[v * 4 + 3] = 255;
             for (int j = 0; j < 4; j++) {
                mesh.boneIds[v * 4 + j] = (unsigned char)part.joints[k][j];
                mesh.boneWeights[v * 4 + j] = part.weights[k][j];

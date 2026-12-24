@@ -129,10 +129,10 @@ namespace ReyEngine {
          if (lattice && lattice->texture) unbindLattice();
       }
       /// The most parts a skinned mesh drawn with drawSkinnedParts can have (the skinning shaders' partColors).
-      static constexpr size_t MAX_SKINNED_PARTS = 254; //(a part is its vertices' colour's red channel: 255 is none)
+      static constexpr size_t MAX_SKINNED_PARTS = 512; //(a part is its vertices' colour's red and green channels, red the low byte)
       /// Draw a skinned mesh of several parts at once, with the default skinned shader: each vertex's part is its colour's
-      /// red channel (0 to MAX_SKINNED_PARTS - 1), and partColors gives each part's colour (multiplying the material's),
-      /// or a negative alpha for a part not drawn. A vertex whose colour names no part (255) is drawn white.
+      /// red and green channels (red + 256 green, 0 to MAX_SKINNED_PARTS - 1), and partColors gives each part's colour (multiplying the material's),
+      /// or a negative alpha for a part not drawn. A vertex whose colour names no part (white: 65535) is drawn white.
       void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors, const SkinLattice* lattice = nullptr) const {
          if (!_defaultSkinnedShader || partColors.size() > MAX_SKINNED_PARTS) return;
          PolygonOffsetScope offset(material, _reversedZ);

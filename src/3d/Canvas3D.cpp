@@ -198,12 +198,13 @@ vec3 bent(vec3 p, inout vec3 n) {
 )"
    // Skinning: each vertex moved by up to four bones' matrices (model from bind), by its weights, before the above.
    // A skinned mesh may be several parts drawn at once (RenderContext3D::drawSkinnedParts): each vertex's part is its
-   // colour's red channel, and partColors each part's colour (a negative alpha: not drawn). 255 is no part: white. The
+   // colour's red (low byte) and green channels, and partColors each part's colour (a negative alpha: not drawn). White
+   // (65535) is no part: white. The
    // colour is flat, as a material's colour would be, so it's exactly what it was given.
    constexpr char SKINNED_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 254
+#define MAX_PARTS 512
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
@@ -224,7 +225,7 @@ out vec3 fragNormal;
 out vec2 fragTexCoord;
 flat out vec4 fragColor;
 void main() {
-    int part = int(vertexColor.r * 255.0 + 0.5);
+    int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
     vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
@@ -249,7 +250,7 @@ void main() {
    constexpr char SKINNED_FLAT_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 254
+#define MAX_PARTS 512
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
@@ -263,7 +264,7 @@ uniform mat4 mvp;
 out vec2 fragTexCoord;
 flat out vec4 fragColor;
 void main() {
-    int part = int(vertexColor.r * 255.0 + 0.5);
+    int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
     vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
@@ -300,7 +301,7 @@ void main() {
    constexpr char SKINNED_DEPTH_VS[] = R"(
 #version 330
 #define MAX_BONES 128
-#define MAX_PARTS 254
+#define MAX_PARTS 512
 uniform vec4 partColors[MAX_PARTS];
 )" SKIN_LATTICE R"(
 
@@ -316,7 +317,7 @@ uniform mat4 matProjection;
 uniform vec3 viewPos;
 uniform int cameraRelative;
 void main() {
-    int part = int(vertexColor.r * 255.0 + 0.5);
+    int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
     vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
