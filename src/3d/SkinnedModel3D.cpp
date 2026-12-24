@@ -121,6 +121,31 @@ namespace {
       ImageFormat(&decoded, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
       return decoded;
    }
+
+   /// a part's colour over its surface (its texture's texels at each triangle's middle, by area; white without one),
+   /// and its area
+   std::pair<std::array<float, 3>, float> meanOf(const SkinnedMeshData& part, const Image* image){
+      double sum[3] = {0, 0, 0}, area = 0;
+      for (size_t t = 0; t + 2 < part.indices.size(); t += 3) {
+         const V3& a = part.positions[part.indices[t]];
+         const V3& b = part.positions[part.indices[t + 1]];
+         const V3& c = part.positions[part.indices[t + 2]];
+         const double each = (b - a).cross(c - a).magnitude() * 0.5;
+         float texel[3] = {1, 1, 1};
+         if (image && part.texcoords.size() == part.vertexCount()) {
+            float u = 0, v = 0;
+            for (int k = 0; k < 3; k++) {u += part.texcoords[part.indices[t + k]][0] / 3; v += part.texcoords[part.indices[t + k]][1] / 3;}
+            const int x = std::clamp((int)(std::clamp(u, 0.f, 1.f) * (float)image->width), 0, image->width - 1);
+            const int y = std::clamp((int)(std::clamp(v, 0.f, 1.f) * (float)image->height), 0, image->height - 1);
+            const unsigned char* px = (const unsigned char*)image->data + ((size_t)y * (size_t)image->width + (size_t)x) * 4;
+            for (int k = 0; k < 3; k++) texel[k] = (float)px[k] / 255.f;
+         }
+         for (int k = 0; k < 3; k++) sum[k] += texel[k] * each;
+         area += each;
+      }
+      if (area <= 0) return {{1, 1, 1}, 0};
+      return {{(float)(sum[0] / area), (float)(sum[1] / area), (float)(sum[2] / area)}, (float)area};
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -147,6 +172,7 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
    // coordinates moved to where its image went (to the white, for a part without one)
    const SkinnedModelData* source = &data;
    SkinnedModelData moved;
+   std::vector<std::pair<std::array<float, 3>, float>> means; //(each part's, as its texture has it)
    const bool textured = std::any_of(data.meshes.begin(), data.meshes.end(), [&](const SkinnedMeshData& m){return m.image >= 0 && m.image < (int)data.images.size();});
    if (textured) {
       std::vector<Image> images;
@@ -163,6 +189,10 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       int wide = 1, high = ATLAS_WHITE_ROWS;
       for (const auto& size : sizes) {wide = std::max(wide, size[0]); high += size[1];}
       std::vector<unsigned char> pixels((size_t)wide * (size_t)high * 4, 255);
+      for (const SkinnedMeshData& part : data.meshes) {
+         const bool has = part.image >= 0 && part.image < (int)images.size();
+         means.push_back(meanOf(part, has ? &images[(size_t)part.image] : nullptr));
+      }
       int row = 0;
       for (const Image& image : images) {
          for (int y = 0; y < image.height; y++) {
@@ -195,8 +225,10 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       }
       source = &moved;
    }
+   if (means.empty()) for (const SkinnedMeshData& part : data.meshes) means.push_back(meanOf(part, nullptr));
    std::optional<Box<float>> bounds;
-   for (const SkinnedMeshData& part : source->meshes) {
+   for (size_t index = 0; index < source->meshes.size(); index++) {
+      const SkinnedMeshData& part = source->meshes[index];
       auto mesh = uploadPart(part);
       if (!mesh) return std::unexpected(mesh.error());
       const auto& c = part.baseColor;
@@ -210,7 +242,10 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
          const auto high = Vec3<float>(std::max(bounds->x + bounds->width, b.x + b.width), std::max(bounds->y + bounds->height, b.y + b.height), std::max(bounds->z + bounds->depth, b.z + b.depth));
          bounds = Box<float>(Pos3<float>(low), Size3<float>(high - low));
       }
-      model->_parts.push_back({part.name, std::move(*mesh), std::move(material)});
+      const auto& [texel, area] = means[index];
+      const auto channel = [](float v){return (unsigned char)(std::clamp(v, 0.f, 1.f) * 255 + 0.5f);};
+      const ColorRGBA mean(channel(texel[0] * c[0]), channel(texel[1] * c[1]), channel(texel[2] * c[2]), channel(c[3]));
+      model->_parts.push_back({part.name, std::move(*mesh), std::move(material), mean, area});
    }
    model->_merged = uploadMerged(source->meshes);
    model->_bounds = bounds.value_or(Box<float>());

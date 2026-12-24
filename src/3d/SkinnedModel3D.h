@@ -12,6 +12,10 @@ namespace ReyEngine {
          std::string name;
          std::shared_ptr<ReyMesh> mesh;
          std::shared_ptr<ReyMaterial> material;
+         /// its colour over its surface, as drawn: its material's, times its texture's texels averaged by the area they
+         /// cover (each triangle's at its middle); and its surface's area, at rest (to average parts by)
+         ColorRGBA meanColor;
+         float area = 0;
       };
       /// The most bones a skinned model can have (the skinning shader's limit).
       static constexpr size_t MAX_BONES = 128;

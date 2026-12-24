@@ -1,8 +1,9 @@
 // Skinned models' textures, drawn for real in a hidden window (skipped with nowhere to open one): the parts' images put in
 // one texture (where a coordinate lands in it), a textured part drawn with its image, nearest filtering sharp, a part
-// without one in its own colour; drawn in one go as part by part; an instance's colour on the texture.
+// without one in its own colour; each part's mean colour; drawn in one go as part by part; an instance's colour on the texture.
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <vector>
@@ -133,6 +134,14 @@ int main() {
    }
    CHECK((*nearest)->getTexture() && (*nearest)->getMergedMesh());
    CHECK((*nearest)->getParts()[0].material->getTexture() == (*nearest)->getTexture() && !(*nearest)->getParts()[1].material->getTexture());
+   {  // each part's colour over its surface: the textured one's two triangles' middles on red and yellow, half each
+      const auto& parts = (*nearest)->getParts();
+      const ColorRGBA mean = parts[0].meanColor, plain = parts[1].meanColor;
+      std::printf("mean %d %d %d, area %.3f; plain %d %d %d\n", mean.r, mean.g, mean.b, parts[0].area, plain.r, plain.g, plain.b);
+      CHECK(std::abs((int)mean.r - (RED.r + YELLOW.r) / 2) <= 1 && std::abs((int)mean.g - (RED.g + YELLOW.g) / 2) <= 1 && std::abs((int)mean.b - (RED.b + YELLOW.b) / 2) <= 1);
+      CHECK(near(parts[0].area, 1) && near(parts[1].area, 1));
+      CHECK(plain.r == 255 && plain.g == 0 && plain.b == 255);
+   }
    {  // untextured models have none
       SkinnedModelData plain = data;
       plain.images.clear();
