@@ -1,5 +1,7 @@
 #include "GltfImport.h"
 #include <algorithm>
+#include <cstring>
+#include <fstream>
 #include <map>
 #include "rey_cgltf.h"
 
@@ -52,7 +54,46 @@ namespace {
    }
 
    /////////////////////////////////////////////////////////////////////////////////////////
-   std::expected<SkinnedModelData, std::string> build(const rey_cgltf_data& data, const GltfImportOptions& options){
+   /// an image's bytes: in the file's buffers, in a data: URI, or a file beside the model's (none from memory)
+   std::expected<SkinnedImage, std::string> imageBytes(const rey_cgltf_image& image, const rey_cgltf_options& options, const char* path){
+      SkinnedImage out;
+      if (image.mime_type) out.mimeType = image.mime_type;
+      if (image.buffer_view) {
+         const uint8_t* bytes = rey_cgltf_buffer_view_data(image.buffer_view);
+         if (!bytes) return std::unexpected(std::string("an image's buffer has no data"));
+         out.bytes.resize(image.buffer_view->size);
+         std::memcpy(out.bytes.data(), bytes, out.bytes.size());
+         return out;
+      }
+      if (!image.uri) return std::unexpected(std::string("an image with neither data nor a URI"));
+      const std::string uri = image.uri;
+      if (uri.starts_with("data:")) {
+         const size_t comma = uri.find(";base64,");
+         if (comma == std::string::npos) return std::unexpected(std::string("an image's data: URI isn't base64"));
+         if (out.mimeType.empty()) out.mimeType = uri.substr(5, comma - 5);
+         const char* base64 = uri.c_str() + comma + 8;
+         size_t length = std::strlen(base64), size = length / 4 * 3;
+         if (length >= 1 && base64[length - 1] == '=') size--;
+         if (length >= 2 && base64[length - 2] == '=') size--;
+         void* decoded = nullptr;
+         if (rey_cgltf_load_buffer_base64(&options, size, base64, &decoded) != rey_cgltf_result_success) return std::unexpected(std::string("an image's data: URI can't be decoded"));
+         out.bytes.resize(size);
+         std::memcpy(out.bytes.data(), decoded, size);
+         std::free(decoded);
+         return out;
+      }
+      if (!path) return std::unexpected("an image in a file of its own (" + uri + "), from a model in memory");
+      const std::filesystem::path file = std::filesystem::path(path).parent_path() / uri;
+      std::ifstream in(file, std::ios::binary);
+      if (!in) return std::unexpected("image " + file.string() + " can't be read");
+      std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      out.bytes.resize(raw.size());
+      std::memcpy(out.bytes.data(), raw.data(), raw.size());
+      return out;
+   }
+
+   /////////////////////////////////////////////////////////////////////////////////////////
+   std::expected<SkinnedModelData, std::string> build(const rey_cgltf_data& data, const GltfImportOptions& options, const rey_cgltf_options& parseOptions, const char* path){
       // the skin
       const rey_cgltf_skin* skin = nullptr;
       for (size_t i = 0; i < data.skins_count; i++) {
@@ -88,6 +129,7 @@ namespace {
       }
       SkinnedModelData model;
       model.skeleton = std::make_shared<Skeleton>();
+      std::map<const rey_cgltf_image*, int> imageOf; //(each image once, however many materials use it)
       for (size_t i = 0; i < nodes.size(); i++) {
          const rey_cgltf_node* n = nodes[i];
          std::string name = n->name && *n->name ? n->name : "node" + std::to_string(n - data.nodes);
@@ -113,6 +155,16 @@ namespace {
                if (p.material->name) part.material = p.material->name;
                if (p.material->has_pbr_metallic_roughness) {
                   std::copy(p.material->pbr_metallic_roughness.base_color_factor, p.material->pbr_metallic_roughness.base_color_factor + 4, part.baseColor.begin());
+                  const rey_cgltf_texture* texture = p.material->pbr_metallic_roughness.base_color_texture.texture;
+                  if (texture && texture->image) {
+                     auto [at, added] = imageOf.try_emplace(texture->image, (int)model.images.size());
+                     if (added) {
+                        auto image = imageBytes(*texture->image, parseOptions, path);
+                        if (!image) return std::unexpected(part.name + ": " + image.error());
+                        model.images.push_back(std::move(*image));
+                     }
+                     part.image = at->second;
+                  }
                }
             }
             const rey_cgltf_accessor *positions = nullptr, *normals = nullptr, *texcoords = nullptr, *joints = nullptr, *weights = nullptr;
@@ -236,7 +288,7 @@ namespace {
       if (parsed != rey_cgltf_result_success) return std::unexpected(resultName(parsed));
       if (auto r = rey_cgltf_load_buffers(&options, data.get(), path); r != rey_cgltf_result_success) return std::unexpected("buffers: " + resultName(r));
       if (auto r = rey_cgltf_validate(data.get()); r != rey_cgltf_result_success) return std::unexpected(resultName(r));
-      return build(*data, importOptions);
+      return build(*data, importOptions, options, path);
    }
 }
 

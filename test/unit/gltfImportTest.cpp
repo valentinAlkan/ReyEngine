@@ -1,6 +1,6 @@
 // glTF import: the skeleton (joints out of order, nodes above them, a matrix), the meshes (joints remapped to bones,
 // weights made to sum to one), animations (linear, stepped, cubic spline, and a node that isn't a bone), scaling,
-// .gltf and .glb alike, from memory, and errors. The fixtures are made by data/make_fixtures.py.
+// .gltf and .glb alike, from memory, base colour textures' images, and errors. The fixtures are made by data/make_fixtures.py.
 #include <fstream>
 #include <iterator>
 #include <numbers>
@@ -105,6 +105,25 @@ int main(int argc, char** argv){
          for (size_t i = 0; same && i < imported->skeleton->size(); i++) same &= imported->skeleton->bone(i).inverseBind.m == fromFile->skeleton->bone(i).inverseBind.m;
          CHECK(same && imported->meshes[0].positions == fromFile->meshes[0].positions);
       }
+   }
+   {  // base colour textures' images, each once however many materials use it: from a data: URI and from a buffer
+      const std::string textured = R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":47,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAU0VDT05ESU1BR0U="}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":11}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],"images":[{"uri":"data:image/png;base64,RklSU1Q="},{"bufferView":1,"mimeType":"image/jpeg"}],"textures":[{"source":0},{"source":1}],"materials":[{"name":"a","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},{"name":"b","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},{"name":"c","pbrMetallicRoughness":{"baseColorTexture":{"index":1}}},{"name":"d","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],"meshes":[{"name":"m","primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":0},"material":1},{"attributes":{"POSITION":0},"material":2},{"attributes":{"POSITION":0},"material":3}]}],"nodes":[{"name":"root"},{"name":"body","mesh":0,"skin":0}],"skins":[{"joints":[0]}],"scenes":[{"nodes":[0,1]}]})";
+      auto imported = importGltf(std::as_bytes(std::span(textured)));
+      CHECK(imported.has_value());
+      if (imported) {
+         const auto& m = *imported;
+         CHECK(m.images.size() == 2 && m.meshes.size() == 4);
+         if (m.images.size() == 2 && m.meshes.size() == 4) {
+            const auto text = [](const SkinnedImage& i){return std::string((const char*)i.bytes.data(), i.bytes.size());};
+            CHECK(text(m.images[0]) == "FIRST" && m.images[0].mimeType == "image/png");
+            CHECK(text(m.images[1]) == "SECONDIMAGE" && m.images[1].mimeType == "image/jpeg");
+            CHECK(m.meshes[0].image == 0 && m.meshes[1].image == 0 && m.meshes[2].image == 1 && m.meshes[3].image == -1);
+            CHECK(near(m.meshes[3].baseColor[0], 1) && near(m.meshes[3].baseColor[1], 0));
+         }
+      }
+      // the fixtures have none
+      auto plain = importGltf(data / "skinned.glb");
+      CHECK(plain && plain->images.empty() && plain->meshes[0].image == -1);
    }
    {  // errors say what's wrong
       auto missing = importGltf(data / "nothing.glb");

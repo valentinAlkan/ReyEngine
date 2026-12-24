@@ -15,15 +15,28 @@ namespace ReyEngine {
       };
       /// The most bones a skinned model can have (the skinning shader's limit).
       static constexpr size_t MAX_BONES = 128;
-      /// Uploads to the GPU: main thread only, once a window exists. An error if it can't be drawn: too many bones, or a
-      /// part of more vertices than 16 bit indices reach.
-      static std::expected<std::shared_ptr<SkinnedModel3D>, std::string> upload(const Animation3D::SkinnedModelData& data);
+      /// How a model's texture is sampled: smooth (trilinear, anisotropic), or nearest (each texel a sharp square close
+      /// up, for pixel art; mipmapped further off, so it doesn't shimmer).
+      enum class TextureFilter {SMOOTH, NEAREST};
+      /// The texture's rows of white under the images (where the parts without a texture of their own sample it).
+      static constexpr int ATLAS_WHITE_ROWS = 32;
+      /// Uploads to the GPU: main thread only, once a window exists. An error if it can't be drawn: too many bones, a
+      /// part of more vertices than 16 bit indices reach, or an image that can't be read. The parts' textures are put in
+      /// one (the model's texture: its images one under another, white under them), the parts' texture coordinates
+      /// moved to where theirs went (and those of parts without one to the white), so the model still draws in one go.
+      /// A part's texture coordinates are taken within its image (clamped: a texture isn't repeated).
+      static std::expected<std::shared_ptr<SkinnedModel3D>, std::string> upload(const Animation3D::SkinnedModelData& data, TextureFilter filter = TextureFilter::SMOOTH);
       /// imports a glTF file (see Animation3D::importGltf) and uploads it
-      static std::expected<std::shared_ptr<SkinnedModel3D>, std::string> load(const std::filesystem::path& path, const Animation3D::GltfImportOptions& options = {});
+      static std::expected<std::shared_ptr<SkinnedModel3D>, std::string> load(const std::filesystem::path& path, const Animation3D::GltfImportOptions& options = {}, TextureFilter filter = TextureFilter::SMOOTH);
+      /// Where a texture coordinate in a model's image lands in the model's texture (as upload moves them): the images
+      /// one under another, each as many texels as it has, then the white. images: each image's size, in texels.
+      [[nodiscard]] static std::array<float, 2> atlasCoordinate(const std::vector<std::array<int, 2>>& images, int image, std::array<float, 2> uv);
       [[nodiscard]] const std::shared_ptr<const Animation3D::Skeleton>& getSkeleton() const {return _skeleton;}
       [[nodiscard]] const std::vector<std::shared_ptr<const Animation3D::AnimationClip>>& getClips() const {return _clips;}
       [[nodiscard]] std::shared_ptr<const Animation3D::AnimationClip> getClip(const std::string& name) const;
       [[nodiscard]] const std::vector<Part>& getParts() const {return _parts;}
+      /// its texture (every textured part's material has it), or none
+      [[nodiscard]] const std::shared_ptr<ReyTexture>& getTexture() const {return _texture;}
       /// Every part in one mesh, in order, each vertex's part its colour's red channel, to be drawn in one go
       /// (RenderContext3D::drawSkinnedParts); null if there are too many parts or vertices for that, or parts without normals.
       [[nodiscard]] const std::shared_ptr<ReyMesh>& getMergedMesh() const {return _merged;}
@@ -47,7 +60,10 @@ namespace ReyEngine {
       std::vector<std::shared_ptr<const Animation3D::AnimationClip>> _clips;
       std::vector<Part> _parts;
       std::shared_ptr<ReyMesh> _merged;
+      std::shared_ptr<ReyTexture> _texture;
+      std::shared_ptr<ReyMaterial> _mergedMaterial; //(white, with the texture: what the merged mesh is drawn with)
       Box<float> _bounds;
+      friend class SkinnedModelInstance3D;
       std::vector<std::optional<Box<float>>> _boneBounds;
    };
 
@@ -69,7 +85,7 @@ namespace ReyEngine {
       [[nodiscard]] const std::vector<Animation3D::Mat4>& getPose() const {return _pose;}
       void setPartVisible(size_t part, bool visible){_partVisible.at(part) = visible;}
       [[nodiscard]] bool isPartVisible(size_t part) const {return _partVisible.at(part);}
-      /// this instance's colour for a part (the model's own material is left alone)
+      /// this instance's colour for a part, on the part's texture if it has one (the model's own material is left alone)
       void setPartColor(size_t part, const ColorRGBA& color);
       /// back to the model's material
       void resetPartColor(size_t part){_partMaterial.at(part).reset();}

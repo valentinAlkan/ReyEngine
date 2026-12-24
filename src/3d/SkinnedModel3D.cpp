@@ -1,4 +1,5 @@
 #include "SkinnedModel3D.h"
+#include <algorithm>
 #include <cstring>
 #include "rlgl.h"
 
@@ -105,21 +106,102 @@ namespace {
       }
       return ReyMesh::adopt(mesh, Box<float>(Pos3<float>(low), Size3<float>(high - low)));
    }
+
+   /// an image decoded, as 8 bit RGBA
+   std::expected<Image, std::string> decode(const SkinnedImage& image){
+      std::string type = ".png";
+      if (image.mimeType == "image/jpeg") type = ".jpg";
+      else if (image.mimeType == "image/bmp") type = ".bmp";
+      else if (image.mimeType == "image/tga") type = ".tga";
+      Image decoded = LoadImageFromMemory(type.c_str(), (const unsigned char*)image.bytes.data(), (int)image.bytes.size());
+      if (!decoded.data || decoded.width <= 0 || decoded.height <= 0) {
+         if (decoded.data) UnloadImage(decoded);
+         return std::unexpected("an image (" + (image.mimeType.empty() ? std::string("of no type given") : image.mimeType) + ") can't be read");
+      }
+      ImageFormat(&decoded, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+      return decoded;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::upload(const SkinnedModelData& data) {
+std::array<float, 2> SkinnedModel3D::atlasCoordinate(const std::vector<std::array<int, 2>>& images, int image, std::array<float, 2> uv) {
+   int wide = 1, high = ATLAS_WHITE_ROWS, above = 0;
+   for (size_t i = 0; i < images.size(); i++) {
+      wide = std::max(wide, images[i][0]);
+      high += images[i][1];
+      if ((int)i < image) above += images[i][1];
+   }
+   if (image < 0 || image >= (int)images.size()) return {0.5f, ((float)(high - ATLAS_WHITE_ROWS) + ATLAS_WHITE_ROWS * 0.5f) / (float)high};
+   const float u = std::clamp(uv[0], 0.f, 1.f), v = std::clamp(uv[1], 0.f, 1.f);
+   return {u * (float)images[(size_t)image][0] / (float)wide, ((float)above + v * (float)images[(size_t)image][1]) / (float)high};
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::upload(const SkinnedModelData& data, TextureFilter filter) {
    if (!data.skeleton) return std::unexpected(std::string("no skeleton"));
    if (data.skeleton->size() > MAX_BONES) return std::unexpected("more than " + std::to_string(MAX_BONES) + " bones");
    std::shared_ptr<SkinnedModel3D> model(new SkinnedModel3D);
    model->_skeleton = data.skeleton;
    model->_clips.assign(data.clips.begin(), data.clips.end());
+   // the images, if any part has one, in one texture: one under another, white under them; each part's texture
+   // coordinates moved to where its image went (to the white, for a part without one)
+   const SkinnedModelData* source = &data;
+   SkinnedModelData moved;
+   const bool textured = std::any_of(data.meshes.begin(), data.meshes.end(), [&](const SkinnedMeshData& m){return m.image >= 0 && m.image < (int)data.images.size();});
+   if (textured) {
+      std::vector<Image> images;
+      std::vector<std::array<int, 2>> sizes;
+      for (const SkinnedImage& image : data.images) {
+         auto decoded = decode(image);
+         if (!decoded) {
+            for (Image& i : images) UnloadImage(i);
+            return std::unexpected(decoded.error());
+         }
+         images.push_back(*decoded);
+         sizes.push_back({decoded->width, decoded->height});
+      }
+      int wide = 1, high = ATLAS_WHITE_ROWS;
+      for (const auto& size : sizes) {wide = std::max(wide, size[0]); high += size[1];}
+      std::vector<unsigned char> pixels((size_t)wide * (size_t)high * 4, 255);
+      int row = 0;
+      for (const Image& image : images) {
+         for (int y = 0; y < image.height; y++) {
+            std::memcpy(&pixels[((size_t)(row + y) * (size_t)wide) * 4], (const unsigned char*)image.data + (size_t)y * (size_t)image.width * 4, (size_t)image.width * 4);
+         }
+         row += image.height;
+         UnloadImage(image);
+      }
+      Image atlas{pixels.data(), wide, high, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+      Texture2D texture = LoadTextureFromImage(atlas);
+      if (texture.id == 0) return std::unexpected(std::string("its texture can't be made"));
+      GenTextureMipmaps(&texture);
+      SetTextureWrap(texture, TEXTURE_WRAP_CLAMP);
+      if (filter == TextureFilter::NEAREST) {
+         // sharp texels close up; further off, mipmaps blended (raylib's point filter would switch between them)
+         rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
+         rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR);
+      } else {
+         SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+         SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_8X);
+      }
+      model->_texture = std::make_shared<ReyTexture>(texture);
+      model->_mergedMaterial = std::make_shared<ReyMaterial>();
+      model->_mergedMaterial->setTexture(model->_texture);
+      moved.meshes = data.meshes;
+      for (SkinnedMeshData& part : moved.meshes) {
+         const int image = part.image >= 0 && part.image < (int)sizes.size() ? part.image : -1;
+         if (part.texcoords.empty()) part.texcoords.resize(part.vertexCount(), {0.f, 0.f});
+         for (auto& uv : part.texcoords) uv = atlasCoordinate(sizes, image, uv);
+      }
+      source = &moved;
+   }
    std::optional<Box<float>> bounds;
-   for (const SkinnedMeshData& part : data.meshes) {
+   for (const SkinnedMeshData& part : source->meshes) {
       auto mesh = uploadPart(part);
       if (!mesh) return std::unexpected(mesh.error());
       const auto& c = part.baseColor;
       auto material = std::make_shared<ReyMaterial>(ColorRGBA((unsigned char)(c[0] * 255 + 0.5f), (unsigned char)(c[1] * 255 + 0.5f), (unsigned char)(c[2] * 255 + 0.5f), (unsigned char)(c[3] * 255 + 0.5f)));
+      if (model->_texture && part.image >= 0) material->setTexture(model->_texture);
       const Box<float> b = (*mesh)->getBoundingBox();
       if (!bounds) {
          bounds = b;
@@ -130,7 +212,7 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       }
       model->_parts.push_back({part.name, std::move(*mesh), std::move(material)});
    }
-   model->_merged = uploadMerged(data.meshes);
+   model->_merged = uploadMerged(source->meshes);
    model->_bounds = bounds.value_or(Box<float>());
    model->_boneBounds = boneBounds(data);
    return model;
@@ -183,10 +265,10 @@ std::optional<Box<float>> SkinnedModel3D::boundsInPose(const std::vector<std::op
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::load(const std::filesystem::path& path, const GltfImportOptions& options) {
+std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::load(const std::filesystem::path& path, const GltfImportOptions& options, TextureFilter filter) {
    auto data = importGltf(path, options);
    if (!data) return std::unexpected(data.error());
-   auto model = upload(*data);
+   auto model = upload(*data, filter);
    if (!model) return std::unexpected(path.string() + ": " + model.error());
    return model;
 }
@@ -232,8 +314,12 @@ void SkinnedModelInstance3D::setRestPose() {
 /////////////////////////////////////////////////////////////////////////////////////////
 void SkinnedModelInstance3D::setPartColor(size_t part, const ColorRGBA& color) {
    auto& material = _partMaterial.at(part);
-   if (!material) material = std::make_shared<ReyMaterial>(color);
-   else material->setColor(color);
+   if (!material) {
+      material = std::make_shared<ReyMaterial>(color);
+      material->setTexture(_model->getParts().at(part).material->getTexture());
+   } else {
+      material->setColor(color);
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -257,15 +343,17 @@ void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
    }
    const RenderContext3D::SkinLattice* lattice = _lattice.texture ? &_lattice : nullptr;
    // One draw for the whole model where it can be (each part a draw costs about as much as a whole model): each part's
-   // colour, as its material's would be, white the material's; only when no part's material is more than a colour.
-   static const ReyMaterial white;
+   // colour, as its material's would be, white the material's (with the model's texture, if it has one: the parts
+   // without one sample its white); only when no part's material is more than a colour, and the model's texture.
+   static const ReyMaterial plainWhite;
+   const ReyMaterial& white = _model->_mergedMaterial ? *_model->_mergedMaterial : plainWhite;
    bool merged = _merging && _model->getMergedMesh();
    bool any = false;
    _partColors.resize(parts.size());
    for (size_t i = 0; i < parts.size() && merged; i++) {
       const ReyMaterial& material = _partMaterial[i] ? *_partMaterial[i] : *parts[i].material;
       const Color finish = material.getMaterial().maps[MATERIAL_MAP_SPECULAR].color, plain = white.getMaterial().maps[MATERIAL_MAP_SPECULAR].color;
-      if (material.getShader() || material.getTexture() || material.hasPolygonOffset() || finish.r != plain.r || finish.g != plain.g || finish.b != plain.b || finish.a != plain.a) {merged = false; break;}
+      if (material.getShader() || (material.getTexture() && material.getTexture() != _model->_texture) || material.hasPolygonOffset() || finish.r != plain.r || finish.g != plain.g || finish.b != plain.b || finish.a != plain.a) {merged = false; break;}
       const Color c = material.getMaterial().maps[MATERIAL_MAP_DIFFUSE].color;
       any |= _partVisible[i];
       _partColors[i] = _partVisible[i] ? Vector4{(float)c.r / 255.0f, (float)c.g / 255.0f, (float)c.b / 255.0f, (float)c.a / 255.0f} : Vector4{0, 0, 0, -1};

@@ -18,6 +18,7 @@ namespace ReyEngine::Animation3D {
       std::string name;                             //the mesh's, and the primitive's index if it has more than one: "body.1"
       std::string material;
       std::array<float, 4> baseColor{1, 1, 1, 1};   //the material's, as linear RGBA
+      int image = -1;                               //its base colour texture's image (SkinnedModelData::images), or none
       std::vector<V3> positions;
       std::vector<V3> normals;                      //empty if the file has none
       std::vector<std::array<float, 2>> texcoords;  //empty if the file has none
@@ -27,10 +28,17 @@ namespace ReyEngine::Animation3D {
       [[nodiscard]] size_t vertexCount() const {return positions.size();}
    };
 
+   /// an image a model's materials use, as the file holds it (encoded: a PNG, a JPEG...), for whatever draws it to decode
+   struct SkinnedImage {
+      std::string mimeType;          //as the file says, if it does ("image/png")
+      std::vector<std::byte> bytes;
+   };
+
    struct SkinnedModelData {
       std::shared_ptr<Skeleton> skeleton;
       std::vector<std::shared_ptr<AnimationClip>> clips;
       std::vector<SkinnedMeshData> meshes;
+      std::vector<SkinnedImage> images; //the meshes' base colour textures' (SkinnedMeshData::image)
       [[nodiscard]] std::shared_ptr<const AnimationClip> clip(const std::string& name) const;
    };
 
