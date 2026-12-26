@@ -113,37 +113,21 @@ namespace ReyEngine {
       void __on_rect_changed(const Rect<R_FLOAT>& oldRect, const Rect<R_FLOAT>& newRect, bool allowsAnchor, bool byLayout = false) override;
       template <WidgetStatus::StatusType Status>
       void _removeStatus(Widget* widget){
-         //removes all instances of the widget from the status stack.
-         auto pruneStack = [&](auto& statusVector) {
-            for (auto it = statusVector.begin(); it != statusVector.end(); /**/) {
-               auto _widget = *it;
-               if (_widget == widget) {
-                  it = statusVector.erase(it);
-               } else {
-                  ++it;
+         //takes the status off the widget, if it has it, and forgets it wherever else it's kept.
+         if constexpr (std::is_same_v<Status, WidgetStatus::Modal>) std::erase(_modalStack, widget);
+         if (getStatus<Status>() != widget) return;
+         if constexpr (std::is_same_v<Status, WidgetStatus::Modal>) {
+            //modality goes back to what had it before (nothing hidden: it would block input unseen)
+            while (!_modalStack.empty()) {
+               auto previous = _modalStack.back();
+               _modalStack.pop_back();
+               if (previous->getIsRendering()) {
+                  _setStatus<Status>(previous);
+                  return;
                }
             }
-         };
-
-         if constexpr (std::is_same_v<Status, WidgetStatus::Focus>){
-            pruneStack(_focusStack);
-            if (!_focusStack.empty()){
-               _setStatus<WidgetStatus::Focus>(_focusStack.back());
-               _focusStack.pop_back();
-            }
          }
-         if constexpr (std::is_same_v<Status, WidgetStatus::Modal>){
-            pruneStack(_modalStack);
-            if (!_modalStack.empty()){
-               _setStatus<WidgetStatus::Focus>(_modalStack.back());
-               _modalStack.pop_back();
-            }
-         } else {
-            constexpr std::size_t statusIndex = WidgetStatus::tuple_type_index_v<Status, WidgetStatus::StatusTypes>;
-            if (statusWidgetStorage[statusIndex] == widget) {
-               _setStatus<Status>(nullptr);
-            }
-         }
+         _setStatus<Status>(nullptr);
       }
       void _removeAllStatus(Widget* widget){
          std::apply([this, widget](auto... dummyStatuses) {(this->_removeStatus<decltype(dummyStatuses)>(widget), ...);}, WidgetStatus::StatusTypes{});
@@ -159,8 +143,9 @@ namespace ReyEngine {
       Camera2D camera;
       // std::unique_ptr<InputContext> _inputContext;
       bool _retained = false; //set to true if you want to retain the image between draw calls. Requires manually clearing the render target.
+      //what was modal before the current modal, the latest last: modality goes back to it. Focus has no such history: it
+      // moves from widget to widget rather than nesting, so giving it up (clicking away from a text field) leaves nothing focused.
       std::vector<Widget*> _modalStack;
-      std::vector<Widget*> _focusStack;
       OrderedCache<TypeNode*> _foreground;
       OrderedCache<TypeNode*> _background;
       std::array<Widget*, std::tuple_size_v<WidgetStatus::StatusTypes>> statusWidgetStorage = {0};
@@ -179,24 +164,11 @@ namespace ReyEngine {
       template <WidgetStatus::StatusType Status>
       void popStatus(Widget* popWidget) {
          static_assert(std::is_same_v<Status, WidgetStatus::Focus> || std::is_same_v<Status, WidgetStatus::Modal>);
-         constexpr bool isFocus = std::is_same_v<Status, WidgetStatus::Focus>;
-         auto& stack = isFocus ? _focusStack : _modalStack;
-         if (auto current = getStatus<Status>() ; current == popWidget){
-            if (!stack.empty()) {
-               if (auto top = stack.back()) {
-                  _setStatus<Status>(stack.back());
-                  stack.pop_back();
-               }
-            } else {
-               //stack is empty so the current widget lives in widget status
-               _setStatus<Status>(nullptr);
-            }
-         }
-
+         _removeStatus<Status>(popWidget);
          //ensure invisible widgets can't have status
          while (auto widget = getStatus<Status>()){
             if (!widget->getIsRendering()){
-               _removeAllStatus(widget);
+               _removeStatus<Status>(widget);
             } else {
                break;
             }
@@ -205,11 +177,11 @@ namespace ReyEngine {
       template <WidgetStatus::StatusType Status>
       void pushStatus(Widget* newWidget) {
          static_assert(std::is_same_v<Status, WidgetStatus::Focus> || std::is_same_v<Status, WidgetStatus::Modal>);
-         constexpr bool isFocus = std::is_same_v<Status, WidgetStatus::Focus>;
-         auto& stack = isFocus ? _focusStack : _modalStack;
-         if (getStatus<Status>() == newWidget) return; //don't double apply status
-         if (!newWidget) {
-            stack.push_back(getStatus<Status>());
+         auto current = getStatus<Status>();
+         if (current == newWidget) return; //don't double apply status
+         if constexpr (std::is_same_v<Status, WidgetStatus::Modal>) {
+            std::erase(_modalStack, newWidget);
+            if (current) _modalStack.push_back(current);
          }
          _setStatus<Status>(newWidget);
       }

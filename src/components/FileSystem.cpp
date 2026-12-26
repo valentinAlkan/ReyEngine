@@ -131,30 +131,14 @@ void Path::overwrite(bool createParent) {
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void Path::parsePath() {
-   //expand tilde's by exploding path and examining each element
-   using PathParsePair = std::pair<bool, std::vector<std::filesystem::path>>;
-   auto components = PathParsePair(false, {_path.begin(), _path.end()});
-   auto& doneParsingPath = components.first;
-   auto strip_tilde = [](PathParsePair& pair){
-      auto& components = pair.second;
-      for (size_t i = 0; i < components.size(); i++) {
-         std::string comp_str = components.at(i).string();
-         if (comp_str == "~" || comp_str.starts_with("~")) {
-            components = {components.begin()+i, components.end()};
-            components.front() = CrossPlatform::getUserDir();
-            return;
-         }
-      }
-      //done
-      pair.first = true;
-   };
-   while (!doneParsingPath){
-      strip_tilde(components);
-   }
+   //a leading "~" alone is the user's home directory. Anywhere else, or with more to its name ("~tmp", Word's
+   // "~$report.docx"), it's an ordinary name.
+   std::vector<std::filesystem::path> components = {_path.begin(), _path.end()};
+   if (!components.empty() && components.front() == "~") components.front() = CrossPlatform::getUserDir();
 
    //rebuild path
    _path.clear();
-   for (const auto& component : components.second){
+   for (const auto& component : components){
       if (component.empty()) continue;
       _path /= component;
    }

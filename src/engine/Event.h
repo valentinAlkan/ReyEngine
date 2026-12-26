@@ -2,6 +2,7 @@
 #include <string>
 #include <functional>
 #include <map>
+#include <memory>
 #include <vector>
 #include <stdexcept>
 #include <iostream>
@@ -112,8 +113,11 @@ namespace ReyEngine{
       std::function<void(const BaseEvent&)> callback;
    };
 
-   using EventHandler = std::function<void(const BaseEvent&)>;
-   using EventCallbackMap = std::map<EventSubscriber*,std::vector<EventHandler>>;
+   struct EventHandler {
+      std::function<void(const BaseEvent&)> fx;
+      bool cancelled = false; //its subscriber or publisher is gone: not to be called, even by a publish under way
+   };
+   using EventCallbackMap = std::map<EventSubscriber*,std::vector<std::shared_ptr<EventHandler>>>;
    struct EventPublisher {
       virtual ~EventPublisher();
       std::map<EventId, EventCallbackMap> _eventMap;
@@ -160,7 +164,7 @@ namespace ReyEngine{
             _eventMap[eventId][subscriber];
          }
    //           std::cout << "subscribing to event " << eventId << std::endl;
-         _eventMap[eventId][subscriber].push_back(fx);
+         _eventMap[eventId][subscriber].push_back(std::make_shared<EventHandler>(std::move(fx)));
       }
 
       template <typename T>
@@ -173,13 +177,9 @@ namespace ReyEngine{
       void removeSubscriptions(EventSubscriber* cancellingSubscriber) {
          for (auto itouter = _eventMap.begin(); itouter!=_eventMap.end();/**/){
             auto& callbackmap = itouter->second;
-            for (auto itinner=callbackmap.begin(); itinner != callbackmap.end(); ++itinner){
-               auto& subscriber = itinner->first;
-               if (subscriber == cancellingSubscriber) {
-                  //one map per subscriber, so we're done here
-                  callbackmap.erase(subscriber);
-                  break;
-               }
+            if (auto found = callbackmap.find(cancellingSubscriber); found != callbackmap.end()){
+               for (auto& handler : found->second) handler->cancelled = true;
+               callbackmap.erase(found);
             }
             if (callbackmap.empty()){
                //could have multiple event types per subscriber
@@ -201,13 +201,14 @@ namespace ReyEngine{
          if (_ev == _eventMap.end()){
             return;
          }
-         auto& subscribers = _ev->second;
-
-         for (auto it = subscribers.begin(); it != subscribers.end(); ++it) {
-            auto& handlers = it->second;
-            for (auto& fx : handlers) {
-               fx(static_cast<const BaseEvent&>(event));
-            }
+         //a handler may subscribe, cancel, or destroy a subscriber or this publisher, so go by a copy of who's subscribed
+         // now, and touch nothing of ours once the first is called
+         std::vector<std::shared_ptr<EventHandler>> handlers;
+         for (const auto& [subscriber, subscribed] : _ev->second) {
+            handlers.insert(handlers.end(), subscribed.begin(), subscribed.end());
+         }
+         for (const auto& handler : handlers) {
+            if (!handler->cancelled) handler->fx(static_cast<const BaseEvent&>(event));
          }
       }
       friend class EventSubscriber;
@@ -229,6 +230,8 @@ namespace ReyEngine{
             auto& s = const_cast<T&>(static_cast<const T&>(baseEvent));
             typedEventHandler(s);
          };
+         if (!publisher) throw std::runtime_error("Cannot subscribe to null publisher!");
+         _subscriptions[publisher].push_back(typeid(T));
          publisher->addSubscriber<T>(this, adapter);
       }
       template <typename T>
