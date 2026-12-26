@@ -33,7 +33,11 @@ std::vector<ConvexPolyhedron> Physics3D::fracture(std::vector<ConvexPolyhedron> 
       // through its middle, give or take, at random
       const ConvexPolyhedron& p = pieces[biggest];
       const V3 size = p.bounds().size();
-      const V3 jitter(rng.range(-0.15f, 0.15f) * size.x, rng.range(-0.15f, 0.15f) * size.y, rng.range(-0.15f, 0.15f) * size.z);
+      // (one draw a statement; z first, as SplitMix64::direction)
+      const float jitterZ = rng.range(-0.15f, 0.15f) * size.z;
+      const float jitterY = rng.range(-0.15f, 0.15f) * size.y;
+      const float jitterX = rng.range(-0.15f, 0.15f) * size.x;
+      const V3 jitter(jitterX, jitterY, jitterZ);
       auto [a, b] = p.split(Plane::through(p.centroid() + jitter, rng.direction()));
       if (a.empty() || b.empty()) {
          volumes[biggest] = 0; //won't split (too thin that way): leave it be

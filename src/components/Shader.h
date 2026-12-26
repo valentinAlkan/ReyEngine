@@ -27,7 +27,7 @@ namespace ReyEngine {
 
          auto logFrag = [](const auto& fragFile) {
             if (auto handleResult = fragFile.openReadOnly(); handleResult.has_value()) {
-               Logger::debug() << "Loading fragment shader:\n" << (*handleResult)->readFile().data() << std::endl;
+               Logger::debug() << "Loading fragment shader:\n" << (*handleResult)->readFileAsString() << std::endl;
             } else {
                Logger::error() << "Failed to open fragment shader file: " << handleResult.error().what() << std::endl;
                throw ReyError("Unable to open fragment shader file");
@@ -35,7 +35,7 @@ namespace ReyEngine {
          };
          auto logVert = [](const auto& vertFile) {
             if (auto handleResult = vertFile.openReadOnly(); handleResult.has_value()) {
-               Logger::debug() << "Loading vertex shader:\n" << (*handleResult)->readFile().data() << std::endl;
+               Logger::debug() << "Loading vertex shader:\n" << (*handleResult)->readFileAsString() << std::endl;
             } else {
                Logger::error() << "Failed to open vertex shader file: " << handleResult.error().what() << std::endl;
                throw ReyError("Unable to open vertex shader file: ");
@@ -117,7 +117,7 @@ namespace ReyEngine {
 
    struct VertexOnlyShaderPrototype : public ReyEngine::Internal::ShaderPrototype {
       static VertexOnlyShaderPrototype fromFile(const ReyEngine::FileSystem::File& file){
-         if (auto proto = Internal::loadShaderfromFile<Internal::ShaderType::FRAGMENT>(file)){
+         if (auto proto = Internal::loadShaderfromFile<Internal::ShaderType::VERTEX>(file)){
             VertexOnlyShaderPrototype s;
             s.shader = proto.value();
             return s;
@@ -125,7 +125,7 @@ namespace ReyEngine {
          _throw;
       }
       static VertexOnlyShaderPrototype fromMemory(const std::string& data){
-         if (auto proto = Internal::loadShaderfromString<Internal::ShaderType::FRAGMENT>(data)){
+         if (auto proto = Internal::loadShaderfromString<Internal::ShaderType::VERTEX>(data)){
             VertexOnlyShaderPrototype s;
             s.shader = proto.value();
             return s;

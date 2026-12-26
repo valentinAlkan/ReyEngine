@@ -5,6 +5,7 @@
 #include <cstring>
 #include "Structure3D.h"
 #include "UnitTest.h"
+#include <bit>
 
 using namespace ReyEngine::Physics3D;
 using UnitTest::near;
@@ -551,6 +552,15 @@ int main(){
       const StressResult r = stress(wall, held, 2400, Strength{});
       std::printf("   a wall standing out 5 m: %.3f of its strength\n", r.worst);
       CHECK(r.overloaded.empty() && r.worst > 0.01f && r.worst < 0.1f);
+   }
+   {  // what a seed gives, to the bit, whatever the compiler (it depended on the order arguments were evaluated in)
+      uint64_t hash = 1469598103934665603ull;
+      const auto add = [&](const V3& v){for (const float f : {v.x, v.y, v.z}) hash = (hash ^ std::bit_cast<uint32_t>(f)) * 1099511628211ull;};
+      SplitMix64 rng(42);
+      for (int i = 0; i < 1000; i++) add(rng.direction());
+      CHECK(hash == 0x946d250b4db323c9ull);
+      for (const ConvexPolyhedron& p : fracture({ConvexPolyhedron::box({1, 2, 3}, {0.3f, 0.2f, 0.1f})}, 7, 12, 1e-6f)) add(p.centroid());
+      CHECK(hash == 0x793ba1652b3cbd70ull);
    }
    return UnitTest::result();
 }

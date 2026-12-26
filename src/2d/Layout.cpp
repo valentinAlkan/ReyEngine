@@ -1,5 +1,6 @@
 #include "Layout.h"
 #include "MiscTools.h"
+#include <algorithm>
 
 using namespace std;
 using namespace ReyEngine;
@@ -123,7 +124,9 @@ void Layout::_on_child_added_to_tree(TypeNode* child) {
    if (auto isWidget = child->as<Widget>()) {
       if constexpr (VERBOSE) Logger::debug() << child->getName() << " added to layout " << getName() << std::endl;
       if (_usesLayoutRatios && layoutRatios.size() < getChildren().size()) {
-         layoutRatios.push_back(1.0);
+         const auto& children = getChildren();
+         const auto index = std::find(children.begin(), children.end(), child) - children.begin();
+         layoutRatios.insert(layoutRatios.begin() + std::min<ptrdiff_t>(index, (ptrdiff_t)layoutRatios.size()), 1.0f);
       }
       isWidget.value()->isLocked = true;
       defer([this](){arrangeChildren();});
@@ -138,9 +141,11 @@ void Layout::_on_child_added_to_tree(TypeNode* child) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Layout::_on_child_removed_from_tree(TypeNode* child) {
-   if (_usesLayoutRatios && layoutRatios.size() > getChildren().size()){
-      layoutRatios.pop_back();
-   }
+   //its own ratio goes with it, the others keep theirs (it's still among our children here)
+   if (!_usesLayoutRatios) return;
+   const auto& children = getChildren();
+   const auto index = std::find(children.begin(), children.end(), child) - children.begin();
+   if (index < (ptrdiff_t)layoutRatios.size()) layoutRatios.erase(layoutRatios.begin() + index);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

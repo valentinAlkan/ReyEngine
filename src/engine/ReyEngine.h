@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <iostream>
+#include <utility>
 #include "StringTools.h"
 #include "Logger.h"
 #include "FileSystem.h"
@@ -2124,11 +2125,9 @@ namespace ReyEngine {
       ReyTexture(const Texture2D&);
       ReyTexture(const FileSystem::File&);
       ReyTexture(ReyTexture&& other) noexcept
-      : _tex(other._tex)
-      , _texLoaded(other._texLoaded)
-      {
-         _texLoaded = _tex.id != 0;
-      }
+      : _tex(std::exchange(other._tex, {}))
+      , _texLoaded(std::exchange(other._texLoaded, false)) //(ours to release now, not its)
+      {}
       ReyTexture& operator=(ReyTexture&& other) noexcept {
          std::swap(_tex, other._tex);
          std::swap(_texLoaded, other._texLoaded);

@@ -291,19 +291,20 @@ std::optional<std::string> File::stem() const {
 std::vector<char> FileHandleReadOnly::readFile(){
    if (!_ifs) throw std::runtime_error("File not opened!");
    std::vector<char> buffer(_end);
-
+   //all of it, wherever it's been read to
+   _ifs.clear();
+   _ifs.seekg(0, std::ios::beg);
    if (!_ifs.read((char *) buffer.data(), buffer.size()))
       throw std::runtime_error(_file.str() + ": " + std::strerror(errno));
-
-   // Strip carriage returns to handle Windows line endings
-   buffer.erase(std::remove(buffer.begin(), buffer.end(), '\r'), buffer.end());
    return buffer;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////
 std::string FileHandleReadOnly::readFileAsString(){
    auto content = readFile();
-   if (content.empty()) return"";
+   // Strip carriage returns to handle Windows line endings
+   std::erase(content, '\r');
+   if (content.empty()) return "";
    return {content.data(), content.size()};
 }
 /////////////////////////////////////////////////////////////////////////////////////////

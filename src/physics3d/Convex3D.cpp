@@ -557,7 +557,11 @@ float Physics3D::joinedArea(const ConvexPolyhedron& a, const ConvexPolyhedron& b
 /////////////////////////////////////////////////////////////////////////////////////////
 V3 SplitMix64::direction() {
    for (;;) {
-      const V3 v(range(-1, 1), range(-1, 1), range(-1, 1));
+      // (one draw a statement, as arguments' order is the compiler's; z first, as GCC had it, so seeds give what they did)
+      const float z = range(-1, 1);
+      const float y = range(-1, 1);
+      const float x = range(-1, 1);
+      const V3 v(x, y, z);
       const float lengthSquared = v.dot(v);
       if (lengthSquared > 0.01f && lengthSquared <= 1) return v / std::sqrt(lengthSquared);
    }
