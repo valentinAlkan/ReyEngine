@@ -216,7 +216,8 @@ namespace ReyEngine::Internal::Tree {
    public:
       virtual ~TypeNode(){
          if (_data) {
-            Logger::debug() << "Deleting node " << name << " of type " << _data->getTypeName() << std::endl;
+            //(not logged: a line is flushed as it is written, and a game deletes nodes by the dozen mid-frame,
+            //so a console slow to read them held the frame up)
             //A held ref<T> keeps the data alive past this node, so the back-pointer would
             //outlive what it points at. Clear it: getNode() then answers nullptr instead of
             //handing out a dangling TypeNode.

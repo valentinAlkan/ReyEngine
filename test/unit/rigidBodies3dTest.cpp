@@ -53,6 +53,27 @@ namespace {
 }
 
 int main(){
+   {  // riding over low lips: a box sliding fast at a 5 cm step goes on over it if it rides over lips, is stopped if not;
+      // a wall stops it either way
+      auto slid = [](float ridesOver, float high){
+         PhysicsWorld3D world;
+         world.addStaticMesh(tiledFloor(20, 2));
+         world.addStaticBox(Aabb({4, 0, -4}, {8, high, 4}));
+         RigidBodies3D bodies(&world);
+         BodyDef def = boxAt({0, 0.305f, 0}, {1, 0.3f, 0.5f});
+         def.velocity = {15, 0, 0};
+         def.friction = 0.1f;
+         def.ridesOver = ridesOver;
+         const BodyId id = bodies.add(def);
+         run(bodies, 0.5f);
+         CHECK(finite(*bodies.find(id)));
+         return *bodies.find(id);
+      };
+      CHECK(slid(0, 0.05f).position.x < 4);
+      const auto over = slid(0.15f, 0.05f);
+      CHECK(over.position.x > 5 && over.velocity.x > 8 && over.position.y > 0.3f);
+      CHECK(slid(0.15f, 1).position.x < 4);
+   }
    {  // a box's mass: volume, middle, and second moment, as by hand
       const auto box = ConvexHull3D::box({1, 2, 3}, {5, -1, 2});
       CHECK(box.vertices.size() == 8 && box.faces.size() == 6 && box.edges.size() == 12);
