@@ -31,6 +31,10 @@ namespace ReyEngine::Physics3D {
       std::optional<V3> centreOfMass;
       /// its inertia scaled about each of the world's axes as it starts (a vehicle made harder to roll than its shape is)
       V3 inertiaScale{1, 1, 1};
+      /// (not 0) metres: it rides over low lips of the static world (a vehicle scraping its belly over a kerb, or the
+      /// edge of a slab laid on the ground). A steep side whose top is no higher than this over its own underside there
+      /// doesn't stop it; what's on top still lifts it.
+      float ridesOver = 0;
    };
 
    /// which joint: given when it's added, never reused
@@ -89,6 +93,7 @@ namespace ReyEngine::Physics3D {
       float stillFor = 0;              //seconds it's been nearly still
       bool kinematic = false;
       uint32_t group = 0;
+      float ridesOver = 0;             //(see BodyDef)
       V3 addedAt;                      //its centre of mass, as it was added
       V3 targetPosition;               //kinematic: where it's to be after this step
       Quat targetOrientation;

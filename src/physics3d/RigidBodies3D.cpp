@@ -1,5 +1,6 @@
 #include "RigidBodies3D.h"
 #include <algorithm>
+#include <limits>
 #include <numeric>
 
 using namespace ReyEngine::Physics3D;
@@ -24,6 +25,23 @@ namespace {
    V3 column(const Mat3& m, int i){return i == 0 ? V3(m.r0.x, m.r1.x, m.r2.x) : i == 1 ? V3(m.r0.y, m.r1.y, m.r2.y) : V3(m.r0.z, m.r1.z, m.r2.z);}
    /// a limit's no limit, this far round or more
    constexpr float UNLIMITED = 3.14f;
+
+   /// Whether a contact with a static triangle is only with the side of a low lip: pushed off sideways more than up, and
+   /// the triangle's top no higher than `most` over the solid's underside at each point they touch (BodyDef::ridesOver)
+   bool lowLip(const Triangle& t, const ConvexHull3D& solid, const ContactManifold& found, float most){
+      constexpr float STEEP = 0.7f, UNDERSIDE = -0.5f; //(a normal's y: a side's under the one, an underside's under the other)
+      if (std::fabs(found.normal.y) >= STEEP) return false;
+      const float top = std::max({t.a.y, t.b.y, t.c.y});
+      for (uint32_t i = 0; i < found.count; i++) {
+         const V3& p = found.points[i].point;
+         float under = -std::numeric_limits<float>::max();
+         for (const auto& f : solid.faces) {
+            if (f.normal.y < UNDERSIDE) under = std::max(under, (f.offset - f.normal.x * p.x - f.normal.z * p.z) / f.normal.y);
+         }
+         if (top > under + most) return false; //(no underside: none's low)
+      }
+      return found.count > 0;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -87,6 +105,7 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
    body.velocity = def.velocity;
    body.angularVelocity = def.angularVelocity;
    body.friction = def.friction;
+   body.ridesOver = def.ridesOver;
    body.restitution = def.restitution;
    refresh(body);
    _bodies.push_back(std::move(body));
@@ -593,6 +612,7 @@ void RigidBodies3D::findContacts(float dt) {
          for (size_t p = 0; p < b.worldParts.size(); p++) {
             if (!b.partBounds[p].grown(reach).overlaps(tb)) continue;
             if (auto found = collide(triangle, _statics->activeEdges(t), b.worldParts[p], reach)) {
+               if (b.ridesOver > 0 && lowLip(triangle, b.worldParts[p], *found, b.ridesOver)) continue;
                addManifold({NO_BODY, b.id, 0, (uint32_t)p, t}, -1, (int)i, *found, dt);
             }
          }
