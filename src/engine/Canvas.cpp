@@ -90,7 +90,7 @@ void Canvas::doRender(RenderContext& context, Widget* widget, bool isModalRender
       //transformed explicitly rather than relying on context.push above.
       std::optional<ScopeScissor> childClip;
       if (auto clipRect = widget->getChildClipRect()) {
-         childClip.emplace(widget->getGlobalTransform(), clipRect.value());
+         childClip.emplace(widget->getRenderTransform(), clipRect.value());
       }
       for (auto& child : widget->getChildrenAs<Widget>()) {
          doRender(context, child);
@@ -204,17 +204,6 @@ CanvasSpace<Pos<float>> Canvas::getMousePos() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-//the camera over a widget of this canvas, however deep it is: none over what's in the foreground
-static std::optional<Transform2D> cameraOver(const Canvas& canvas, const Widget* widget) {
-   while (widget) {
-      if (canvas.isInForeground(widget)) return {};
-      if (canvas.isInBackground(widget)) break;
-      widget = widget->getParentWidget().value_or(nullptr);
-   }
-   return canvas.getCameraTransform();
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////
 Handled Canvas::_processInput(const InputEvent& event) {
    if (!_visible) return nullptr;
    // if (_inputContext) {
@@ -291,8 +280,8 @@ Handled Canvas::_processInput(const InputEvent& event) {
       std::unique_ptr<MouseEvent::ScopeTransformer> scopeXformer;
       if (event.isMouse()) {
          //subtract off the modal widget's transform to avoid double-apply
-         auto modalXform = modal->getCanvasTransform().get();
-         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size, cameraOver(*this, modal));
+         auto modalXform = modal->getRenderTransform().get();
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size);
       }
       handled = modal->_processInput(event);
       // A modal can delegate hover to its children. Empty space leaves no row hovered.
@@ -306,8 +295,8 @@ Handled Canvas::_processInput(const InputEvent& event) {
       std::unique_ptr<MouseEvent::ScopeTransformer> scopeXformer;
       if (event.isMouse()) {
          //subtract off the focus widget's transform to avoid double-apply
-         auto focusTransform = focused->getCanvasTransform().get();
-         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size, cameraOver(*this, focused));
+         auto focusTransform = focused->getRenderTransform().get();
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size);
       }
       handled = focused->_processInput(event);
       if (handled) return handled;

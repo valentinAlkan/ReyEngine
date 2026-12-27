@@ -264,7 +264,7 @@ void Tree::render2D(RenderContext& context) const{
    theme->drawBox(getSizeRect(), theme->palette.field, theme->palette.border, 6);
    {
       //clip rows to the area under the header, left of the scrollbar gutter (inset when the bar shows)
-      ScopeScissor scissor(getGlobalTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
+      ScopeScissor scissor(getRenderTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
       //the hovered item is only updated as the mouse moves over the tree, so it goes stale once the mouse leaves, or
       //the rows move under it (scrolled, opened, removed): it only counts while the mouse is really over its row
       for (const auto& itemMeta : _windowDetails) {
@@ -292,7 +292,7 @@ void Tree::render2D(RenderContext& context) const{
       state.hovered = _headerHovered == column && !_resizing;
       state.pressed = _headerPressed == column;
       if (_sortColumn == column) state.sort = _sortOrder;
-      ScopeScissor scissor(getGlobalTransform(), rect);
+      ScopeScissor scissor(getRenderTransform(), rect);
       renderHeader(context, column, rect, state);
    }
 }
@@ -315,7 +315,7 @@ void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<f
       auto spans = getColumnSpans();
       for (size_t column = 0; column < _columns.size(); column++) {
          Rect<float> cell = {spans[column].first, row.y, spans[column].second, row.height};
-         ScopeScissor scissor(getGlobalTransform(), cell);
+         ScopeScissor scissor(getRenderTransform(), cell);
          renderCell(context, item, column, cell, state);
       }
       return;

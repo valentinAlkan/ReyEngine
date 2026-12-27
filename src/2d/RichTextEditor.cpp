@@ -300,7 +300,7 @@ void RichTextEditor::render2D(RenderContext&) const {
 
    //clip text/selection/caret to the area left of the scrollbar gutter (inset when the bar shows)
    {
-      ScopeScissor scissor(getGlobalTransform(), Rect<float>(0, 0, viewportWidth(), getHeight()));
+      ScopeScissor scissor(getRenderTransform(), Rect<float>(0, 0, viewportWidth(), getHeight()));
 
       //draw selection highlight beneath the text
       drawSelection(lines, lh);

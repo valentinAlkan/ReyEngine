@@ -2280,15 +2280,24 @@ namespace ReyEngine {
       ScopeScissor& operator=(const ScopeScissor&) = delete;
       inline Rect<R_FLOAT> getRect() const {return area;}
 
-      /// Suspends the entire scissor stack for as long as it is alive.
+      /// Suspends the entire scissor stack for as long as it is alive: what's drawn meanwhile starts with none, so its
+      /// own regions aren't cut to the outer ones.
       /// Scissor regions are in framebuffer coordinates, so an outer region is meaningless
       /// (and silently wrong) while a different render target is bound. Anything that swaps
       /// framebuffers mid-render must hold one of these.
       struct ScopeSuspend {
-         inline ScopeSuspend(){if (!stack().empty()) EndScissorMode();}
-         inline ~ScopeSuspend(){if (!stack().empty()) applyScissor(stack().back());}
+         inline ScopeSuspend(){
+            if (!stack().empty()) EndScissorMode();
+            _suspended.swap(stack());
+         }
+         inline ~ScopeSuspend(){
+            stack().swap(_suspended);
+            if (!stack().empty()) applyScissor(stack().back());
+         }
          ScopeSuspend(const ScopeSuspend&) = delete;
          ScopeSuspend& operator=(const ScopeSuspend&) = delete;
+      private:
+         std::vector<Rect<R_FLOAT>> _suspended;
       };
    private:
       //the currently applied regions, innermost last. Already intersected, so back() is what's live.
@@ -2401,7 +2410,6 @@ namespace ReyEngine {
    public:
       RenderContext(RenderTarget& renderTarget)
       : _renderTarget(renderTarget)
-      , matrixState(MatrixIdentity())
       {
          _renderTarget.beginRenderMode();
          rlPushMatrix();
@@ -2413,13 +2421,10 @@ namespace ReyEngine {
       void push(const Transform2D& xform) {
          rlMultMatrixf(MatrixToFloat(xform.matrix));
          _transformStack.push_back(xform);
-         matrixState *= xform.matrix;
       }
       //doesn't check for empty!
       void pop() {
          rlMultMatrixf(MatrixToFloat(_transformStack.back().inverse().matrix));
-         matrixState *= _transformStack.back().inverse().matrix;
-         matrixState = rlGetMatrixTransform();
          _transformStack.pop_back();
       }
       bool empty() const {return _transformStack.empty();}
@@ -2433,15 +2438,16 @@ namespace ReyEngine {
       struct FrozenContext {
          FrozenContext(RenderContext& renderContext)
          : _renderContext(renderContext)
+         , matrixState(rlGetMatrixTransform()) //all that's applied, a camera too
          {
-            matrixState = renderContext.matrixState;
             rlPopMatrix();
             _renderContext._renderTarget.endRenderMode();
          }
          ~FrozenContext() {
             _renderContext._renderTarget.beginRenderMode();
             rlPushMatrix();
-            rlMultMatrixf(MatrixToFloat(_renderContext.matrixState));
+            rlLoadIdentity();
+            rlMultMatrixf(MatrixToFloat(matrixState));
          }
 
       private:
@@ -2489,7 +2495,6 @@ namespace ReyEngine {
       std::vector<Transform2D> _transformStack;
       RenderTarget& _renderTarget; //the thing we are drawing to
       Transform2D _modalXform; //a modal transform we want to save
-      Matrix matrixState;
       friend class FrozenContext;
    };
 

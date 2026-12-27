@@ -10,7 +10,7 @@ void LineEdit::render2D(RenderContext&) const {
    theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
    //the text stays inside the outline
    std::optional<ScopeScissor> scissor;
-   scissor.emplace(getGlobalTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
+   scissor.emplace(getRenderTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
 
    auto& font = theme->font;
    const auto& input = getModel()->getText().str();

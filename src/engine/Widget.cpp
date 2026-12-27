@@ -304,25 +304,26 @@ Pos<float> Widget::getLocalMousePos() const {
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////
-CanvasSpace<Pos<R_FLOAT>> Widget::toCanvasSpace(const Pos<float>& p) const {
-   auto optParent = getParentWidget();
+CanvasSpace<Transform2D> Widget::getRenderTransform() const {
    auto child = this;
    Transform2D transform;
-   while (optParent) {
+   while (auto optParent = child->getParentWidget()) {
       auto parent = optParent.value();
       if (parent->_isCanvas) {
-         auto canvas = parent->as<Canvas>().value();
-         if (auto validTransform = canvas->getChildXform(child)) {
-            transform *= validTransform.value();
-            break;
-         }
-      } else {
-         transform *= child->getLocalTransform();
+         //(in neither layer: a panel in a 3D scene, placed by its own transform)
+         transform *= parent->as<Canvas>().value()->getChildXform(child).value_or(child->getLocalTransform());
+         return transform;
       }
+      transform *= child->getLocalTransform();
       child = parent;
-      optParent = child->getParentWidget();
    }
-   return Pos<float>(transform.transform(p));
+   transform *= child->getLocalTransform();
+   return transform;
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////
+CanvasSpace<Pos<R_FLOAT>> Widget::toCanvasSpace(const Pos<float>& p) const {
+   return Pos<float>(getRenderTransform().get().transform(p));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////
