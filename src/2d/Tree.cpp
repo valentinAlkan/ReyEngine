@@ -405,7 +405,9 @@ void Tree::renderCell(RenderContext&, const TreeItem& item, size_t column, const
       case Column::Align::CENTER: x = left + (width - textWidth) / 2; break;
       case Column::Align::RIGHT: x = left + width - textWidth; break;
    }
-   drawText(text, {x, cell.y + (cell.height - font->size) / 2}, font, state.enabled ? theme->palette.text : theme->palette.textDisabled, font->size, font->spacing);
+   const auto& palette = theme->palette;
+   const ColorRGBA& color = !state.enabled ? palette.textDisabled : _columns[column].muted ? palette.textMuted : palette.text;
+   drawText(text, {x, cell.y + (cell.height - font->size) / 2}, font, color, font->size, font->spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
