@@ -70,7 +70,7 @@ std::vector<std::vector<char>> ReyEngine::Physics3D::heldUpAnchored(const std::v
    std::vector<uint32_t> solidOf(count);
    for (size_t i = 0; i < solids.size(); i++) std::fill(solidOf.begin() + first[i], solidOf.begin() + first[i + 1], (uint32_t)i);
    const auto boundsOf = [&](uint32_t k){return solids[solidOf[k]]->getCells()[k - first[solidOf[k]]].bounds();};
-   // which holds which, sorted by the one holding: glue (both ways), and, once they're wanted, what rests on what
+   // which holds which, sorted by the one holding: glue (both ways, unless a join's one way), and, once they're wanted, what rests on what
    using Holds = std::vector<std::pair<uint32_t, uint32_t>>;
    Holds glued, rests;
    for (const CellJoin& j : joins) {
@@ -78,7 +78,7 @@ std::vector<std::vector<char>> ReyEngine::Physics3D::heldUpAnchored(const std::v
       const uint32_t a = first[j.solidA] + j.cellA, b = first[j.solidB] + j.cellB;
       if (a >= first[j.solidA + 1] || b >= first[j.solidB + 1]) continue; //(out of date)
       glued.push_back({a, b});
-      glued.push_back({b, a});
+      if (!j.oneWay) glued.push_back({b, a});
    }
    std::sort(glued.begin(), glued.end());
    std::vector<char> up(count, 0), under(solids.size(), 0); //(under: something's known to rest on it)

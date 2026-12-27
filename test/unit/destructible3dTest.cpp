@@ -366,6 +366,11 @@ int main(){
       CHECK(all(heldUp({&base, &perched}, {ground}, {}, {{1, 0, corner}})[1], 1));
       CHECK(all(heldUp({&base, &perched}, {}, {}, {{1, 0, corner}})[1], 0)); //(the base held by nothing: nor's what's on it)
       CHECK(all(heldUp({&perched}, {}, {}, {{0, RestingOn::LEVEL, corner}})[0], 1));
+      // joined one way (a pipe on a wall): the wall holds the pipe; the pipe, held or not, doesn't hold the wall
+      const auto joined = [&](const CellJoin& j){return heldUp({&base, &perched}, {ground}, {}, {}, {j})[1];};
+      CHECK(all(joined({0, 0, 1, 0, true}), 1));
+      CHECK(all(joined({1, 0, 0, 0, true}), 0));
+      CHECK(all(joined({1, 0, 0, 0}), 1));
    }
    {  // lying together any way: faces flat against each other (their area), sunk in (more), an edge (a little: the gap times its length)
       const ConvexPolyhedron a = ConvexPolyhedron::box({0, 0.5f, 0}, {0.5f, 0.5f, 0.5f});

@@ -23,9 +23,11 @@ namespace ReyEngine::Physics3D {
       Aabb where;        //where it rests (a box about the contacts)
    };
 
-   /// A cell of one solid joined to a cell of another (glued solids, lying together there): each holds the other up.
+   /// A cell of one solid joined to a cell of another (glued solids, lying together there): each holds the other up;
+   /// or, one way, only A's holds B's (a pipe on a wall: the pipe holds up nothing).
    struct CellJoin {
       uint32_t solidA, cellA, solidB, cellB;
+      bool oneWay = false;
       bool operator==(const CellJoin&) const = default;
    };
    /// Where two glued solids (solidA and solidB, as heldUp numbers them) are joined: each pair of their cells lying
