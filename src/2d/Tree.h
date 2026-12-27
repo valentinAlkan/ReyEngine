@@ -146,6 +146,7 @@ namespace ReyEngine{
          bool stretch = false;  //it takes what width the others leave (one column at most)
          enum class Align {LEFT, CENTER, RIGHT};
          Align align = Align::LEFT;
+         bool muted = false;    //its cells in the theme's muted text: what's said about an item, beside its name
          bool sortable = true;  //a click on its header sorts by it
          bool resizable = true; //its right edge in the header can be dragged
          /// whether one item comes before another, sorting by it upwards; by default, by their sort keys (see
