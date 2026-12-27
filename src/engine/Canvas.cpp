@@ -419,7 +419,9 @@ std::optional<Pos<float>> Canvas::toChildPos(const Widget* child, const Pos<floa
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<Transform2D> Canvas::getChildXform(const Widget* child) const {
    if (isInBackground(child)) {
-      return getCameraTransform() * child->getLocalTransform();
+      //its place on the canvas first, then the camera over that
+      Transform2D xform = child->getLocalTransform();
+      return xform *= getCameraTransform();
    }
    if (isInForeground(child)) {
       return child->getLocalTransform();
