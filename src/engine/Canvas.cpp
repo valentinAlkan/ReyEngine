@@ -204,6 +204,17 @@ CanvasSpace<Pos<float>> Canvas::getMousePos() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+//the camera over a widget of this canvas, however deep it is: none over what's in the foreground
+static std::optional<Transform2D> cameraOver(const Canvas& canvas, const Widget* widget) {
+   while (widget) {
+      if (canvas.isInForeground(widget)) return {};
+      if (canvas.isInBackground(widget)) break;
+      widget = widget->getParentWidget().value_or(nullptr);
+   }
+   return canvas.getCameraTransform();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 Handled Canvas::_processInput(const InputEvent& event) {
    if (!_visible) return nullptr;
    // if (_inputContext) {
@@ -281,7 +292,7 @@ Handled Canvas::_processInput(const InputEvent& event) {
       if (event.isMouse()) {
          //subtract off the modal widget's transform to avoid double-apply
          auto modalXform = modal->getCanvasTransform().get();
-         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size, getCameraTransform());
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size, cameraOver(*this, modal));
       }
       handled = modal->_processInput(event);
       // A modal can delegate hover to its children. Empty space leaves no row hovered.
@@ -296,13 +307,7 @@ Handled Canvas::_processInput(const InputEvent& event) {
       if (event.isMouse()) {
          //subtract off the focus widget's transform to avoid double-apply
          auto focusTransform = focused->getCanvasTransform().get();
-         // Only apply camera transform for background widgets, not foreground
-         bool isForeground = _foreground.contains(focused->getNode());
-         if (isForeground) {
-            scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size);
-         } else {
-            scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size, getCameraTransform());
-         }
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size, cameraOver(*this, focused));
       }
       handled = focused->_processInput(event);
       if (handled) return handled;
@@ -407,12 +412,7 @@ Pos<float> Canvas::toForegroundPos(const BackgroundSpace& p) const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<Pos<float>> Canvas::toChildPos(const Widget* child, const Pos<float>& p) const {
-   if (isInBackground(child)) {
-      return toBackgroundPos(p).get().transform(child->getLocalTransform().matrix);
-   }
-   if (isInForeground(child)) {
-      return p.transform(child->getLocalTransform().matrix);
-   }
+   if (auto xform = getChildXform(child)) return Pos<float>(xform->inverse().transform(p));
    return {};
 }
 
