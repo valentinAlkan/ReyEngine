@@ -8,6 +8,7 @@ EventPublisher::~EventPublisher() {
    for (auto it=_eventMap.begin(); it!=_eventMap.end();/**/){
       auto& callbackmap = it->second;
       for (auto& [subscriber, cbvec] : callbackmap){
+         for (auto& handler : cbvec) handler->cancelled = true;
          subscriber->cancelSubscription(this, true);
       }
       if (callbackmap.empty()){

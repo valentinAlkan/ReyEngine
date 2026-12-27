@@ -68,6 +68,7 @@ bool Replay::record(const filesystem::path& path) {
       return false;
    }
    _file << "reyreplay " << VERSION << "\n";
+   for (const auto& [name, value] : _headers) _file << "@" << name << " " << value << "\n";
    _path = path;
    _frame = 0;
    _checked.clear();
@@ -86,6 +87,7 @@ bool Replay::play(const filesystem::path& path) {
       return false;
    }
    vector<Frame> frames;
+   std::map<string, string> headers;
    try {
       string line;
       // one written in text mode on Windows ends its lines with CRs
@@ -98,6 +100,11 @@ bool Replay::play(const filesystem::path& path) {
       if (line != "reyreplay " + to_string(VERSION)) throw runtime_error("not a replay (version " + to_string(VERSION) + ")");
       while (next()) {
          if (line.empty()) continue;
+         if (line[0] == '@') {
+            const auto space = line.find(' ');
+            headers[line.substr(1, space == string::npos ? string::npos : space - 1)] = space == string::npos ? string() : line.substr(space + 1);
+            continue;
+         }
          istringstream words(line);
          string word;
          words >> word;
@@ -146,6 +153,7 @@ bool Replay::play(const filesystem::path& path) {
       return false;
    }
    _frames = std::move(frames);
+   _headers = std::move(headers);
    _path = path;
    _frame = 0;
    _checked.clear();
@@ -246,7 +254,8 @@ Size<float> Replay::beginFrame(const Size<float>& windowSize) {
       return windowSize;
    }
    if (!_playing) return windowSize;
-   if (holding()) {
+   _held = holding(); //(for all of this frame: run or held part way through one, it starts with the next)
+   if (_held) {
       Internal::frameDeltaOverridden = true;
       Internal::frameDeltaOverride = 0;
       return {(float)_state.size.x, (float)_state.size.y};
@@ -296,6 +305,12 @@ void Replay::input() {
       return;
    }
    if (!_playing) return;
+   // Grabbing the mouse (or letting it go) puts it in the middle of the window, and how far it's moved is counted from
+   // there. This window may not be the size the recorded one was (a screen too small for it, or a border): the middle
+   // is the recorded one's.
+   const auto now = GetMousePosition(), moved = GetMouseDelta();
+   const Pos<int> from((int)(now.x - moved.x), (int)(now.y - moved.y));
+   if (from != _state.mouse && from == Pos<int>(GetScreenWidth() / 2, GetScreenHeight() / 2)) SetMousePosition(_state.size.x / 2, _state.size.y / 2);
    // the real keys, before the recording's replace them: just pressed (down now, but not as last left)
    if (IsKeyPressed(KEY_F6)) faster();
    if (IsKeyPressed(KEY_F5)) slower();
@@ -305,7 +320,7 @@ void Replay::input() {
    }
    // what's typed for real is dropped: the recording's typing stands in for it
    InputManager::takeTypedChars();
-   if (holding()) {
+   if (_held) {
       apply(_state, {});
       return;
    }
@@ -341,7 +356,7 @@ void Replay::endFrame() {
       _frame++;
       return;
    }
-   if (!_playing || holding()) return;
+   if (!_playing || _held) return;
    for (auto& [name, value] : _frames[_frame].checks) _checked[name] = value;
    bool differs = false;
    for (auto& [name, check] : _checks) {

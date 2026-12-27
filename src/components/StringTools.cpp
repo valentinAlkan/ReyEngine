@@ -1,6 +1,8 @@
 #include "StringTools.h"
 //#include "FileSystem.h"
 #include <algorithm>
+#include <cctype>
+#include <utility>
 
 using namespace ReyEngine;
 using namespace string_tools;
@@ -34,39 +36,21 @@ vector<string> string_tools::split(const std::string &s, char delimChar) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 vector<string> string_tools::split(const std::string &s) {
-    vector<string> retval;
-    size_t start = 0;
-    string substr = s;
-    size_t found;
-    auto find = [&](const string& s){
-        size_t i = 0;
-        for (const auto& c : s){
-            if (isspace(c)) {found = i; return i;}
-            i++;
-        }
-        found = string::npos;
-        return string::npos;
-    };
-    while(find(s) != string::npos){
-        retval.emplace_back(s, start, found);
-        start += found + 1;
-        if (start >= s.size()){
-            break;
-        }
-        substr = string(s, start, s.size() - start);
-    }
-    if (retval.empty()) retval.push_back(substr);
-    return retval;
+   vector<string> retval;
+   string word;
+   for (const char c : s) {
+      if (!::isspace((unsigned char)c)) word += c;
+      else if (!word.empty()) retval.push_back(std::exchange(word, {}));
+   }
+   if (!word.empty()) retval.push_back(word);
+   return retval;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::pair<string, string> string_tools::splitAt(const std::string& s, int pos){
-   if (pos == 0) return {"", s};
-   if (pos >= s.size() - 1) return {s, ""};
-   if (pos < 0){
-      pos = (int)s.size() - pos;
-   }
-   return {s.substr(0, pos),s.substr(pos, s.size())};
+   const auto size = (long long)s.size();
+   const auto at = (size_t)std::clamp(pos < 0 ? size + pos : (long long)pos, 0ll, size);
+   return {s.substr(0, at), s.substr(at)};
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

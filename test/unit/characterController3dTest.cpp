@@ -170,6 +170,38 @@ int main(){
       w.run({0, 0, 4}, 1.5f);
       CHECK(w.body.setHeight(1.8f));
    }
+   {  // thinner and lower (lying down: radius 0.25, 0.5 tall), through a hole 0.6 wide and 0.6 high a standing body
+      // can't get through; out the other side, back to full size; next to a wall, grown, it's pushed off it
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-5, 0, -2.1f}, {-0.3f, 3, -2}));   //a wall, but for a hole x -0.3 to 0.3, under 0.6
+      world.addStaticBox(Aabb({0.3f, 0, -2.1f}, {5, 3, -2}));
+      world.addStaticBox(Aabb({-0.3f, 0.6f, -2.1f}, {0.3f, 3, -2}));
+      Walker w(world, {0, 0, 0});
+      w.run({}, 0.1f);
+      w.run({0, 0, -3}, 2);
+      CHECK(w.feet().z > -2); //standing: stopped by it
+      CHECK(w.body.setShape(0.25f, 0.5f) && near(w.body.getSettings().radius, 0.25f) && near(w.body.getHeight(), 0.5f));
+      w.run({0, 0, -3}, 2);
+      CHECK(w.feet().z < -2.5f); //through
+      CHECK(w.body.setShape(0.4f, 1.8f) && near(w.body.getSettings().radius, 0.4f));
+      // halfway through the hole, it can't get up
+      w.body.setShape(0.25f, 0.5f);
+      w.body.setFeet({0, 0, -2.05f});
+      w.run({}, 0.1f);
+      CHECK(!w.body.setShape(0.4f, 1.8f) && near(w.body.getSettings().radius, 0.25f) && near(w.body.getHeight(), 0.5f));
+      // forced, it's that size there all the same (where it is unchanged), and never thinner than it's tall
+      const auto at = w.feet();
+      w.body.forceShape(0.4f, 1.8f);
+      CHECK(near(w.body.getSettings().radius, 0.4f) && near(w.body.getHeight(), 1.8f) && near(w.feet().z, at.z));
+      w.body.forceShape(0.3f, 0.2f);
+      CHECK(near(w.body.getHeight(), 0.6f));
+      w.body.setShape(0.25f, 0.5f);
+      // lying against a wall, it gets up: pushed off it by what it grew
+      w.body.setFeet({2, 0, -1.74f});
+      w.run({}, 0.1f);
+      CHECK(w.body.setShape(0.4f, 1.8f));
+      CHECK(w.feet().z > -1.6f + 0.004f - 0.01f && w.feet().z < -1.55f);
+   }
    {  // very fast at a thin wall: doesn't go through
       auto world = flatWorld();
       world.addStaticBox(Aabb({-20, 0, -5.05f}, {20, 3, -5}));
@@ -198,6 +230,23 @@ int main(){
       float fell = 0;
       for (int i = 0; i < 240 && down.feet().y > 0.1f; i++) {down.run({0, 0, 5}, STEP); fell = down.last.stepRise;}
       CHECK(down.last.stepped && near(fell, -0.3f, 0.01) && down.feet().y < 0.02f && down.body.isOnGround());
+   }
+   {  // stepRise is only what the feet really jumped: running back and forth over a low lip (the round bottom brushing
+      // its edge, and pushed up a little, then settling back), all the rises add up to how far it's gone up, no more
+      auto world = flatWorld();
+      world.addStaticBox(Aabb({-20, 0, -40}, {20, 0.05f, -3}));
+      Walker w(world, {-15, 0, -3.1f});
+      w.run({}, 0.1f);
+      const float start = w.feet().y;
+      float rises = 0, most = 0;
+      for (int i = 0; i < 1200; i++) {
+         const float t = (float)i * STEP;
+         w.run({4, 0, 3 * std::sin(t * 9)}, STEP);
+         rises += w.last.stepRise;
+         most = std::max(most, std::fabs(rises - (w.feet().y - start)));
+      }
+      std::printf("over a lip: rises %.3f, risen %.3f, most apart %.3f\n", rises, w.feet().y - start, most);
+      CHECK(most < 0.02f);
    }
    {  // the step height is what it says: 0.44 is stepped up, 0.46 isn't
       auto world = flatWorld();
@@ -251,6 +300,26 @@ int main(){
       };
       const V3 a = run(), b = run();
       CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
+   }
+   {  // a moving mesh (a vehicle's shape) is solid: walked into, stood on, and it shoves a body it moves into
+      auto world = flatWorld();
+      const auto box = boxTriangles({-1, 0, -2}, {1, 1.5f, 2});
+      MeshPose pose;
+      pose.origin = {0, 0, -5};
+      const ColliderId truck = world.addMovingMesh({box.begin(), box.end()}, pose);
+      Walker w(world, {0, 0, 0});
+      w.run({0, 0, -5}, 2);
+      CHECK(near(w.feet().z, -2.6f, 0.02) && w.last.hitWall); //stopped by its side (0.4 off it)
+      Walker on(world, {0, 3, -5});
+      on.run({}, 1);
+      CHECK(on.body.isOnGround() && near(on.feet().y, 1.5f, 0.02)); //standing on it
+      // it moves into the first: pushed out as it walks
+      for (int i = 0; i < 60; i++) {
+         pose.origin.z += 0.01f;
+         world.poseMovingMesh(truck, pose);
+         w.run({}, STEP);
+      }
+      CHECK(w.feet().z > -2.0f && !world.overlaps(w.body.capsuleAt(w.feet())));
    }
    return UnitTest::result();
 }

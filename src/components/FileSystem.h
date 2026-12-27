@@ -163,8 +163,8 @@ namespace ReyEngine::FileSystem {
       };
       // A handle to a file that has been opened and is available to read from.
       ~FileHandleReadOnly(){close();}
-      std::vector<char> readFile();
-      std::string readFileAsString();
+      std::vector<char> readFile(); //every byte, as it is
+      std::string readFileAsString(); //as text: without carriage returns
       std::vector<char> readBytes(long long count);
       size_t readBytesInPlace(long long count, std::vector<char>& buffer);
       LineData readLine(); //read until we get to a new line (treats cr/nl as single newline).

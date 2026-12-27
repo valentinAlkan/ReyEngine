@@ -152,6 +152,21 @@ ReyMaterial::~ReyMaterial() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void ReyMaterial::setTiledTexture(const std::shared_ptr<ReyTexture>& texture) {
+   setTexture(texture);
+   if (!texture || !*texture) return;
+   auto& map = _material.maps[MATERIAL_MAP_DIFFUSE].texture;
+   GenTextureMipmaps(&map);
+   SetTextureWrap(map, TEXTURE_WRAP_REPEAT);
+   SetTextureFilter(map, TEXTURE_FILTER_TRILINEAR);
+   SetTextureFilter(map, TEXTURE_FILTER_ANISOTROPIC_8X);
+}
+
+void ReyMaterial::setFinish(float strength, float roughness) {
+   auto channel = [](float v){return (unsigned char)(std::clamp(v, 0.f, 1.f) * 255 + 0.5f);};
+   _material.maps[MATERIAL_MAP_SPECULAR].color = {channel(strength), channel(roughness), 0, 255};
+}
+
 void ReyMaterial::setTexture(const std::shared_ptr<ReyTexture>& texture) {
    _texture = texture;
    _material.maps[MATERIAL_MAP_DIFFUSE].texture = texture ? texture->getTexture() : Texture2D{rlGetTextureIdDefault(), 1, 1, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
@@ -165,6 +180,29 @@ void ReyMaterial::setShader(const std::shared_ptr<ReyShader>& shader) {
    } else {
       _material.shader = {rlGetShaderIdDefault(), rlGetShaderLocsDefault()};
    }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::shared_ptr<ReyTexture> ReyEngine::bakeTexture(const Size<int>& size, const ColorRGBA& background, const std::function<void()>& draw) {
+   if (size.x <= 0 || size.y <= 0) return {};
+   RenderTexture2D target = LoadRenderTexture(size.x, size.y);
+   if (target.id == 0) return {};
+   BeginTextureMode(target);
+   ClearBackground(background);
+   draw();
+   EndTextureMode();
+   Image image = LoadImageFromTexture(target.texture);
+   UnloadRenderTexture(target);
+   if (!image.data) return {};
+   ImageFlipVertical(&image); //(a render texture's row 0 is its bottom)
+   Texture2D texture = LoadTextureFromImage(image);
+   UnloadImage(image);
+   if (texture.id == 0) return {};
+   GenTextureMipmaps(&texture);
+   SetTextureWrap(texture, TEXTURE_WRAP_CLAMP);
+   SetTextureFilter(texture, TEXTURE_FILTER_TRILINEAR);
+   SetTextureFilter(texture, TEXTURE_FILTER_ANISOTROPIC_8X); //(only sets the anisotropy: trilinear stays)
+   return make_shared<ReyTexture>(texture);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

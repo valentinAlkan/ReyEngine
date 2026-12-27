@@ -7,6 +7,7 @@
 #include "TestServer.h"
 #include "Replay.h"
 #include "rlgl.h"
+#include "GpuTimer.h"
 
 using namespace std;
 using namespace ReyEngine;
@@ -60,6 +61,24 @@ void Window::initialize(std::optional<std::unique_ptr<TypeNode>> optRoot){
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void Window::setVsync(bool on) {
+   if (on) {
+      SetWindowState(FLAG_VSYNC_HINT);
+      SetTargetFPS(_targetFPS);
+   } else {
+      ClearWindowState(FLAG_VSYNC_HINT);
+      SetTargetFPS(0);
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Window::setBorderlessFullscreen(bool on) {
+   if (on != isBorderlessFullscreen()) ToggleBorderlessWindowed();
+   // raylib makes it stay on top of every other window, even those switched to
+   if (on && IsWindowState(FLAG_WINDOW_TOPMOST)) ClearWindowState(FLAG_WINDOW_TOPMOST);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void Window::exec(){
    auto canvas = _root->ref<Canvas>();
    Size<float> size;
@@ -90,7 +109,7 @@ void Window::exec(){
    publish(WindowExecEvent(this));
    using FrameClock = std::chrono::steady_clock;
    auto ms = [](FrameClock::time_point from, FrameClock::time_point to){return std::chrono::duration<double, std::milli>(to - from).count();};
-   while (!WindowShouldClose()){
+   while (!WindowShouldClose() && !_closeRequested){
       auto frameStart = FrameClock::now();
       //see if the window size has changed (a replay being played back says what it is)
       Size<float> newSize = _replay ? _replay->beginFrame(getSize()) : getSize();
@@ -292,6 +311,10 @@ void Window::exec(){
       bool render = !_replay || _replay->shouldRender();
       auto drawStart = FrameClock::now();
       if (render) {
+         if (!_gpuTimer) _gpuTimer = std::make_unique<Internal::GpuTimer>();
+         _gpuTimer->begin();
+      }
+      if (render) {
          //scoped so the destructor fires
          RenderContext renderContext(_canvas->_renderTarget);
          canvas->renderProcess(renderContext);
@@ -306,16 +329,19 @@ void Window::exec(){
          BeginBlendMode(BLEND_ALPHA);
          drawRenderTargetRect(_canvas->readRenderTarget(), rect, rect, Colors::none);
          EndBlendMode();
+         _gpuTimer->end(); //(before the swap: what's after it is waiting for the display)
          EndDrawing();
       } else {
          PollInputEvents();
       }
       auto frameEnd = FrameClock::now();
-      _frameTimes = {ms(frameStart, updateStart), ms(updateStart, drawStart), ms(drawStart, presentStart), ms(presentStart, frameEnd), ms(frameStart, frameEnd)};
+      _frameTimes = {ms(frameStart, updateStart), ms(updateStart, drawStart), ms(drawStart, presentStart), ms(presentStart, frameEnd), ms(frameStart, frameEnd),
+                     _gpuTimer ? _gpuTimer->getMilliseconds() : -1};
       _frameCounter++;
    } //next frame
 
    //window shutdowm
+   _gpuTimer.reset(); //(its queries let go while the GL context is still there)
    if (_replay) _replay->stop();
    auto lock = Application::getLock();
    _isClosing = true;

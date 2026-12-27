@@ -90,7 +90,7 @@ void Canvas::doRender(RenderContext& context, Widget* widget, bool isModalRender
       //transformed explicitly rather than relying on context.push above.
       std::optional<ScopeScissor> childClip;
       if (auto clipRect = widget->getChildClipRect()) {
-         childClip.emplace(widget->getGlobalTransform(), clipRect.value());
+         childClip.emplace(widget->getRenderTransform(), clipRect.value());
       }
       for (auto& child : widget->getChildrenAs<Widget>()) {
          doRender(context, child);
@@ -280,26 +280,23 @@ Handled Canvas::_processInput(const InputEvent& event) {
       std::unique_ptr<MouseEvent::ScopeTransformer> scopeXformer;
       if (event.isMouse()) {
          //subtract off the modal widget's transform to avoid double-apply
-         auto modalXform = modal->getCanvasTransform().get();
-         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size, getCameraTransform());
+         auto modalXform = modal->getRenderTransform().get();
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), modalXform, modal->size);
       }
       handled = modal->_processInput(event);
+      // A modal can delegate hover to its children. Empty space leaves no row hovered.
+      if (!handled && modal->_handleAllModalInput && event.eventId == InputEventMouseHover::ID)
+         setHover(nullptr);
       if (modal->_handleAllModalInput || handled) return handled;
    }
 
-   //then focused widgets
-   if (auto focused = getFocus()){
+   //then focused widgets (not one hidden, by its own visibility or an ancestor's: it can't be clicked, or typed into)
+   if (auto focused = getFocus(); focused && focused->getIsRendering()){
       std::unique_ptr<MouseEvent::ScopeTransformer> scopeXformer;
       if (event.isMouse()) {
          //subtract off the focus widget's transform to avoid double-apply
-         auto focusTransform = focused->getCanvasTransform().get();
-         // Only apply camera transform for background widgets, not foreground
-         bool isForeground = _foreground.contains(focused->getNode());
-         if (isForeground) {
-            scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size);
-         } else {
-            scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size, getCameraTransform());
-         }
+         auto focusTransform = focused->getRenderTransform().get();
+         scopeXformer = make_unique<MouseEvent::ScopeTransformer>(*event.isMouse().value(), focusTransform, focused->size);
       }
       handled = focused->_processInput(event);
       if (handled) return handled;
@@ -404,19 +401,16 @@ Pos<float> Canvas::toForegroundPos(const BackgroundSpace& p) const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<Pos<float>> Canvas::toChildPos(const Widget* child, const Pos<float>& p) const {
-   if (isInBackground(child)) {
-      return toBackgroundPos(p).get().transform(child->getLocalTransform().matrix);
-   }
-   if (isInForeground(child)) {
-      return p.transform(child->getLocalTransform().matrix);
-   }
+   if (auto xform = getChildXform(child)) return Pos<float>(xform->inverse().transform(p));
    return {};
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<Transform2D> Canvas::getChildXform(const Widget* child) const {
    if (isInBackground(child)) {
-      return getCameraTransform() * child->getLocalTransform();
+      //its place on the canvas first, then the camera over that
+      Transform2D xform = child->getLocalTransform();
+      return xform *= getCameraTransform();
    }
    if (isInForeground(child)) {
       return child->getLocalTransform();

@@ -55,6 +55,17 @@ namespace TestHarness {
       return options;
    }
 
+   /// a widget's size in window pixels: its own, by the zoom of the canvases it's in
+   inline ReyEngine::Size<float> windowSize(const ReyEngine::Widget& widget) {
+      const auto scale = widget.getWindowTransform().extractScale();
+      return {widget.getWidth() * scale.x, widget.getHeight() * scale.y};
+   }
+
+   /// the middle of a widget in window pixels
+   inline ReyEngine::Pos<float> windowCenter(const ReyEngine::Widget& widget) {
+      return widget.toWindowSpace({widget.getWidth() / 2, widget.getHeight() / 2}).get();
+   }
+
    /// the widget tree's lines for "widgets": each widget's name, type, rect in window pixels, and state
    inline void describeWidgets(ReyEngine::TypeNode* node, int depth, const std::string& filter, std::ostringstream& out) {
       using namespace ReyEngine;
@@ -65,8 +76,9 @@ namespace TestHarness {
             childDepth++;
             if (filter.empty() || widget->getName().find(filter) != std::string::npos) {
                auto topLeft = widget->toWindowSpace({0, 0}).get();
+               auto size = windowSize(*widget);
                out << std::string(depth * 2, ' ') << widget->getName() << " " << widget->getTypeName() << " "
-                   << (int)topLeft.x << " " << (int)topLeft.y << " " << (int)widget->getWidth() << " " << (int)widget->getHeight();
+                   << (int)topLeft.x << " " << (int)topLeft.y << " " << (int)size.x << " " << (int)size.y;
                if (!widget->getVisible()) out << " hidden";
                if (!widget->getIsEnabled()) out << " disabled";
                if (widget->isHovered()) out << " hovered";
@@ -185,10 +197,11 @@ namespace TestHarness {
             auto widget = findWidget(rootNode, args[0]);
             if (!widget) throw std::runtime_error("no widget named " + args[0]);
             auto topLeft = widget->toWindowSpace({0, 0}).get();
-            auto w = widget->getWidth(), h = widget->getHeight();
+            auto size = windowSize(*widget);
+            auto center = windowCenter(*widget);
             std::ostringstream out;
-            out << (int)topLeft.x << " " << (int)topLeft.y << " " << (int)w << " " << (int)h << "\n"
-                << "center " << (int)(topLeft.x + w / 2) << " " << (int)(topLeft.y + h / 2);
+            out << (int)topLeft.x << " " << (int)topLeft.y << " " << (int)size.x << " " << (int)size.y << "\n"
+                << "center " << (int)center.x << " " << (int)center.y;
             return out.str();
          });
       return server;

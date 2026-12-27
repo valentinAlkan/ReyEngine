@@ -10,6 +10,7 @@
 
 namespace ReyEngine{
    namespace Internal::Tree { struct Windowable;}
+   namespace Internal { class GpuTimer;}
    class Canvas;
    class Widget;
    class TestServer;
@@ -29,6 +30,8 @@ namespace ReyEngine{
          Pos<int> position;
       };
       virtual void exec();
+      /// end exec after this frame, as if the window's close button had been pressed
+      void close(){_closeRequested = true;}
       ~Window();
 
       bool isEditor(){return _isEditor;}
@@ -45,6 +48,15 @@ namespace ReyEngine{
 //      std::optional<std::shared_ptr<Draggable>>getDragNDrop(){if (_dragNDrop) return _dragNDrop; return std::nullopt;}
       inline void keyInput(InputInterface::KeyCode){};
       int getFPS() const {return GetFPS();}
+      /// wait for the display's refresh to show each frame (the default), or not: then the frame rate cap is lifted too,
+      /// and frames come as fast as they're made (for profiling: a frame's time is then what it costs, GPU included). A
+      /// graphics driver can hold vsync on anyway, by the program's name (AMD's OpenGL driver for any sof.exe)
+      void setVsync(bool on);
+      [[nodiscard]] bool getVsync() const {return IsWindowState(FLAG_VSYNC_HINT);}
+      /// fill the monitor it's on, without a border, or go back to the window it was. An ordinary window still: another
+      /// program switched to comes in front of it.
+      void setBorderlessFullscreen(bool on);
+      [[nodiscard]] bool isBorderlessFullscreen() const {return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);}
       void setInternalLogLevel(int logLevel){SetTraceLogLevel(logLevel);}
       bool isClosing() const {return _isClosing;}
       /// let tests drive this window over a local socket (see TestServer). Debug only. Returns null if it can't
@@ -55,9 +67,11 @@ namespace ReyEngine{
       Replay& getReplay();
       /// how long each part of the last whole frame took, in milliseconds: taking in input (and a replay's or test's),
       /// updating (processing, easings, deferred calls), drawing the scene, and putting it on the window, which includes
-      /// waiting for vsync or the frame rate cap
+      /// waiting for vsync or the frame rate cap. And gpu: how long the GPU took to draw a frame and put it on the window
+      /// (from GL timestamps: a frame a few before, as its result is back; negative till one is, or if the driver can't
+      /// time)
       struct FrameTimes {
-         double input = 0, update = 0, draw = 0, present = 0, total = 0;
+         double input = 0, update = 0, draw = 0, present = 0, total = 0, gpu = -1;
       };
       [[nodiscard]] const FrameTimes& getFrameTimes() const {return _frameTimes;}
       /// physics steps a second (see Processable::_physics_process). 120 unless set.
@@ -82,10 +96,12 @@ namespace ReyEngine{
       std::unique_ptr<TypeNode> _root;
       Canvas* _canvas;
       bool _isClosing = false;
+      bool _closeRequested = false;
       DeferredCallList _deferredCallList;
       std::unique_ptr<TestServer> _testServer;
       std::unique_ptr<Replay> _replay;
       FrameTimes _frameTimes;
+      std::unique_ptr<Internal::GpuTimer> _gpuTimer;
       FixedStep _physicsClock;
 
       /////////////////////

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "PhysicsWorld3D.h"
 
 namespace ReyEngine::Physics3D {
@@ -55,6 +56,13 @@ namespace ReyEngine::Physics3D {
       /// How tall it is (to crouch, say): shrinking always works; growing only if there's room, and false if not.
       bool setHeight(float height);
       [[nodiscard]] float getHeight() const {return _height;}
+      /// Its radius and height at once (lying down, say: thinner as well as lower). Shrinking always works. Growing needs
+      /// room: a bigger body overlapping what's beside it is pushed out sideways, as a wall pushes it, no further than
+      /// it grew; if that doesn't clear it (something over it, walls closer than its width), false, and it's unchanged.
+      bool setShape(float radius, float height);
+      /// Its radius and height at once, whatever it then overlaps (for a body that isn't moving itself: one riding in
+      /// something, say, put where it's carried each step).
+      void forceShape(float radius, float height){_settings.radius = radius; _height = std::max(height, radius * 2);}
 
       /// move at a velocity for dt seconds, colliding
       MoveResult move(const V3& velocity, float dt);

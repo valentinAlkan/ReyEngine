@@ -7,6 +7,8 @@
 #include <typeinfo>
 #include <typeindex>
 #include <set>
+#include <atomic>
+#include <cstdint>
 #include "MapValueRefView.h"
 #include "Logger.h"
 #include <unordered_set>
@@ -189,6 +191,14 @@ namespace ReyEngine::Internal::Tree {
       template<typename U, typename InstanceName, typename... Args>
       friend MakeNodeReturnType<U> _make_node(InstanceName&&, Args&&...);
    };
+
+   /// A small number for each type nodes are cast to (as<T>), given out the first time it's asked for: the key
+   /// a node keeps its casts under, compared as an integer (comparing type_infos is a strcmp under MinGW).
+   inline std::atomic<uint32_t> nextCastSlot{0};
+   template<typename T> uint32_t castSlot() {
+      static const uint32_t slot = nextCastSlot++;
+      return slot;
+   }
 
    // Convert type-erased data to a format that can be stored in the tree
    struct ProtectedFunctionAccessor;
@@ -452,12 +462,23 @@ namespace ReyEngine::Internal::Tree {
       /// TypeWrapper<Canvas> are unrelated types, so that only ever matches the exact
       /// stored type. Go through getStorable() to reach the object, which does know its
       /// own bases, and let dynamic_cast walk them.
+      ///
+      /// The answer is kept, for each T, as the first cast found it: a node's data is set once, when it's made, and
+      /// what it is doesn't change after (the render walks ask each node every frame; a dynamic_cast each time cost
+      /// a seventh of a frame). Not to be called on one node from two threads at once.
       template<NamedType T>
       std::optional<T*> as() {
          if (!_data) return {};
-         if (auto* value = dynamic_cast<T*>(_data->getStorable())) {
-            return value;
+         const uint32_t slot = castSlot<T>();
+         for (const auto& [s, value] : _casts) {
+            if (s == slot) {
+               if (value) return static_cast<T*>(value);
+               return std::nullopt;
+            }
          }
+         T* value = dynamic_cast<T*>(_data->getStorable());
+         _casts.emplace_back(slot, static_cast<void*>(value));
+         if (value) return value;
          return std::nullopt;
       }
 
@@ -494,6 +515,7 @@ namespace ReyEngine::Internal::Tree {
       TypeNode* _parent = nullptr;
       TypeNode* _root = nullptr;
       std::shared_ptr<TypeBase> _data;
+      std::vector<std::pair<uint32_t, void*>> _casts; //what as<T> found, by castSlot<T>: the object as T, or null
       std::map<std::string, std::unique_ptr<TypeNode>> _childMap; //parents own children
       std::vector<TypeNode*> _childOrder;         // Points to map entries
       size_t _index; //which numbered child this is - only valid if child has a parent (or was just removed)

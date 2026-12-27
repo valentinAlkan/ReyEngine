@@ -8,6 +8,7 @@
 #include <vector>
 #include <memory>
 #include <iostream>
+#include <utility>
 #include "StringTools.h"
 #include "Logger.h"
 #include "FileSystem.h"
@@ -182,7 +183,7 @@ namespace ReyEngine {
          Vec2 retval = {x, y};
          if (x < clampA.x) retval.x = clampA.x;
          if (x > clampB.x) retval.x = clampB.x;
-         if (y < clampA.x) retval.y = clampA.y;
+         if (y < clampA.y) retval.y = clampA.y;
          if (y > clampB.y) retval.y = clampB.y;
          return retval;
       }
@@ -1017,11 +1018,11 @@ namespace ReyEngine {
       // return a rectangle that would render the same but has positive width and height
       constexpr inline void normalize() {
          if (width < 0) {
-            x += -width;
+            x += width;
             width = -width;
          }
          if (height < 0) {
-            y += -height;
+            y += height;
             height = -height;
          }
       }
@@ -1613,7 +1614,7 @@ namespace ReyEngine {
          return (distanceX * distanceX + distanceY * distanceY) <= (radius * radius);
       }
       inline Circle operator+(const Pos<R_FLOAT>& pos) const {Circle retval(*this); retval.center += pos; return retval;}
-      Rect<R_FLOAT> circumscribe(){return {center.x-radius, center.y-radius, radius, radius};}
+      Rect<R_FLOAT> circumscribe(){return {center.x-radius, center.y-radius, radius*2, radius*2};}
       Pos<R_FLOAT> center;
       R_FLOAT radius;
    };
@@ -1690,7 +1691,7 @@ namespace ReyEngine {
       Transform(){matrix = MatrixIdentity();}
       Transform(const Matrix& m){matrix = m;}
       Transform& operator*=(const Transform& rhs){matrix = MatrixMultiply(matrix, rhs.matrix);return *this;}
-      Transform& operator=(const Matrix& m){matrix = m;}
+      Transform& operator=(const Matrix& m){matrix = m; return *this;}
       Matrix matrix;
 
       // Base implementation
@@ -1860,6 +1861,15 @@ namespace ReyEngine {
       Transform3D(const Vec3<float>& position, const Quaternion& rotation, const Vec3<float>& scale)
       : Transform<3>(MatrixMultiply(MatrixMultiply(MatrixScale(scale.x, scale.y, scale.z), QuaternionToMatrix(rotation)), MatrixTranslate(position.x, position.y, position.z)))
       {}
+      /// taking (1,0,0), (0,1,0) and (0,0,1) to x, y and z (its columns: may be scaled, or not square), and moved to origin
+      [[nodiscard]] static Transform3D fromBasis(const Vec3<float>& x, const Vec3<float>& y, const Vec3<float>& z, const Vec3<float>& origin) {
+         Matrix m{};
+         m.m0 = x.x; m.m1 = x.y; m.m2 = x.z;
+         m.m4 = y.x; m.m5 = y.y; m.m6 = y.z;
+         m.m8 = z.x; m.m9 = z.y; m.m10 = z.z;
+         m.m12 = origin.x; m.m13 = origin.y; m.m14 = origin.z; m.m15 = 1;
+         return m;
+      }
       Transform3D& operator*=(const Transform3D& rhs){matrix = MatrixMultiply(matrix, rhs.matrix);return *this;}
       Transform3D operator*(const Transform3D& rhs) const {return MatrixMultiply(matrix, rhs.matrix);}
       [[nodiscard]] inline Vec3<float> transform(const Vec3<float>& point) const {
@@ -2115,11 +2125,9 @@ namespace ReyEngine {
       ReyTexture(const Texture2D&);
       ReyTexture(const FileSystem::File&);
       ReyTexture(ReyTexture&& other) noexcept
-      : _tex(other._tex)
-      , _texLoaded(other._texLoaded)
-      {
-         _texLoaded = _tex.id != 0;
-      }
+      : _tex(std::exchange(other._tex, {}))
+      , _texLoaded(std::exchange(other._texLoaded, false)) //(ours to release now, not its)
+      {}
       ReyTexture& operator=(ReyTexture&& other) noexcept {
          std::swap(_tex, other._tex);
          std::swap(_texLoaded, other._texLoaded);
@@ -2254,79 +2262,50 @@ namespace ReyEngine {
    void pushRenderScale(float);
    void popRenderScale();
 
-   /// Scoped scissor (clipping) region, in framebuffer coordinates.
+   /// Clips what's drawn to a rectangle, for as long as it's alive.
    ///
-   /// These nest: raylib's EndScissorMode disables the scissor test outright rather than
-   /// restoring whatever region was active before, so a naive scope would un-clip its
-   /// parent on the way out. We keep a stack, intersect each new region with the one
-   /// below it, and re-apply the parent region on pop.
+   /// The rectangle is clipped to as it's drawn: with a transform that turns it, what's cut away follows its turned edges.
+   /// These nest: each clips to where it overlaps the ones around it, and gives those back when it ends (raylib's
+   /// EndScissorMode turns clipping off outright). Regions are in the render target's coordinates.
+   ///
+   /// An upright region is a plain scissor box. A turned one is also drawn into the target's stencil, which is added to a
+   /// target the first time it's needed. Adding it loses what's in the target's depth buffer.
    struct ScopeScissor {
-      inline explicit ScopeScissor(const Rect<R_FLOAT>& r)
-      : area(clipToParent(r))
-      {push();}
-      inline ScopeScissor(const CanvasSpace<Transform2D>& transform2D, const Rect<R_FLOAT>& r)
-      : area(clipToParent(transformedAABB(transform2D, r)))
-      {push();}
-      inline ~ScopeScissor(){pop();}
+      explicit ScopeScissor(const Rect<R_FLOAT>&);
+      ScopeScissor(const CanvasSpace<Transform2D>&, const Rect<R_FLOAT>&);
+      ~ScopeScissor();
       ScopeScissor(const ScopeScissor&) = delete;
       ScopeScissor& operator=(const ScopeScissor&) = delete;
-      inline Rect<R_FLOAT> getRect() const {return area;}
+      /// the upright box about what's clipped to
+      Rect<R_FLOAT> getRect() const {return _bounds;}
 
-      /// Suspends the entire scissor stack for as long as it is alive.
+   private:
+      // Where rectangles overlap: always convex, whichever way they're turned.
+      struct Region {
+         Rect<R_FLOAT> bounds;
+         std::vector<Vec2<R_FLOAT>> corners; //in order round it; none if it's upright, and so just its bounds
+      };
+   public:
+      /// Suspends the entire scissor stack for as long as it is alive: what's drawn meanwhile starts with none, so its
+      /// own regions aren't cut to the outer ones.
       /// Scissor regions are in framebuffer coordinates, so an outer region is meaningless
       /// (and silently wrong) while a different render target is bound. Anything that swaps
       /// framebuffers mid-render must hold one of these.
       struct ScopeSuspend {
-         inline ScopeSuspend(){if (!stack().empty()) EndScissorMode();}
-         inline ~ScopeSuspend(){if (!stack().empty()) applyScissor(stack().back());}
+         ScopeSuspend();
+         ~ScopeSuspend();
          ScopeSuspend(const ScopeSuspend&) = delete;
          ScopeSuspend& operator=(const ScopeSuspend&) = delete;
+      private:
+         std::vector<Region> _suspended;
       };
    private:
-      //the currently applied regions, innermost last. Already intersected, so back() is what's live.
-      static std::vector<Rect<R_FLOAT>>& stack(){
-         static std::vector<Rect<R_FLOAT>> _stack;
-         return _stack;
-      }
-      static void applyScissor(const Rect<R_FLOAT>& r){
-         //the stack is kept in logical space so regions still intersect correctly; the scissor
-         //box itself is raw framebuffer pixels, so it alone has to follow the supersampling
-         const auto scale = getCurrentRenderScale();
-         BeginScissorMode((int)(r.x * scale), (int)(r.y * scale), (int)(r.width * scale), (int)(r.height * scale));
-      }
-      //a child can only ever shrink the visible region, never grow it back
-      static Rect<R_FLOAT> clipToParent(const Rect<R_FLOAT>& r){
-         return stack().empty() ? r : r.intersection(stack().back());
-      }
-      //scissor regions are axis-aligned, so a rotated/scaled rect becomes its bounding box
-      static Rect<R_FLOAT> transformedAABB(const CanvasSpace<Transform2D>& transform2D, const Rect<R_FLOAT>& r){
-         auto transformedCorners = r.transform(transform2D.get().matrix);
-
-         float minX = transformedCorners[0].x;
-         float maxX = transformedCorners[0].x;
-         float minY = transformedCorners[0].y;
-         float maxY = transformedCorners[0].y;
-
-         for(int i = 1; i < 4; i++) {
-            minX = std::min(minX, transformedCorners[i].x);
-            maxX = std::max(maxX, transformedCorners[i].x);
-            minY = std::min(minY, transformedCorners[i].y);
-            maxY = std::max(maxY, transformedCorners[i].y);
-         }
-
-         return {minX, minY, maxX - minX, maxY - minY};
-      }
-      void push(){
-         stack().push_back(area);
-         applyScissor(area);
-      }
-      void pop(){
-         stack().pop_back();
-         //restore the enclosing region, or turn clipping off entirely if we were outermost
-         if (stack().empty()) EndScissorMode();
-         else applyScissor(stack().back());
-      }
-      Rect<R_FLOAT> area;
+      static std::vector<Region>& stack(); //innermost last, each already cut to those around it: back() is what's live
+      static Region makeRegion(std::vector<Vec2<R_FLOAT>> corners);
+      static Region overlap(const Region&, const Region&);
+      static void apply(); //clip to what's live, or to nothing if there's none
+      void push(Region);
+      Rect<R_FLOAT> _bounds;
    };
 
    //Underlying RenderTexture2D is different from ReyTexture's underlying Texture2D. So these are not interchangeable.
@@ -2393,7 +2372,6 @@ namespace ReyEngine {
    public:
       RenderContext(RenderTarget& renderTarget)
       : _renderTarget(renderTarget)
-      , matrixState(MatrixIdentity())
       {
          _renderTarget.beginRenderMode();
          rlPushMatrix();
@@ -2405,13 +2383,10 @@ namespace ReyEngine {
       void push(const Transform2D& xform) {
          rlMultMatrixf(MatrixToFloat(xform.matrix));
          _transformStack.push_back(xform);
-         matrixState *= xform.matrix;
       }
       //doesn't check for empty!
       void pop() {
          rlMultMatrixf(MatrixToFloat(_transformStack.back().inverse().matrix));
-         matrixState *= _transformStack.back().inverse().matrix;
-         matrixState = rlGetMatrixTransform();
          _transformStack.pop_back();
       }
       bool empty() const {return _transformStack.empty();}
@@ -2425,15 +2400,16 @@ namespace ReyEngine {
       struct FrozenContext {
          FrozenContext(RenderContext& renderContext)
          : _renderContext(renderContext)
+         , matrixState(rlGetMatrixTransform()) //all that's applied, a camera too
          {
-            matrixState = renderContext.matrixState;
             rlPopMatrix();
             _renderContext._renderTarget.endRenderMode();
          }
          ~FrozenContext() {
             _renderContext._renderTarget.beginRenderMode();
             rlPushMatrix();
-            rlMultMatrixf(MatrixToFloat(_renderContext.matrixState));
+            rlLoadIdentity();
+            rlMultMatrixf(MatrixToFloat(matrixState));
          }
 
       private:
@@ -2481,7 +2457,6 @@ namespace ReyEngine {
       std::vector<Transform2D> _transformStack;
       RenderTarget& _renderTarget; //the thing we are drawing to
       Transform2D _modalXform; //a modal transform we want to save
-      Matrix matrixState;
       friend class FrozenContext;
    };
 
@@ -2522,6 +2497,8 @@ namespace ReyEngine {
    void drawTriangleLines(const Pos<R_FLOAT>& a, const Pos<R_FLOAT>& b, const Pos<R_FLOAT>& c, const ColorRGBA& color);
    void drawCircle(const Circle&, const ColorRGBA&  color);
    void drawCircleLines(const Circle&, const ColorRGBA&  color);
+   /// a ring: what's between two circles about center
+   void drawRing(const Pos<R_FLOAT>& center, R_FLOAT innerRadius, R_FLOAT outerRadius, const ColorRGBA& color, int segments = 64);
    void drawCircleSector(const CircleSector&, const ColorRGBA&  color, int segments);
    void drawCircleSectorLines(const CircleSector&, const ColorRGBA&  color, int segments);
    void drawLine(const Line<R_FLOAT>&, float lineThick, const ColorRGBA& color);
@@ -2536,6 +2513,10 @@ namespace ReyEngine {
       // a replay being played back sets the frame time each frame (see Replay)
       inline bool frameDeltaOverridden = false;
       inline float frameDeltaOverride = 0;
+      /// Whether the active GL context exposes glClipControl (GL 4.5 / ARB_clip_control) for 32F Reversed-Z depth.
+      [[nodiscard]] bool supportsReversedZ();
+      /// Switch clip depth between [0, 1] (zeroToOne) and OpenGL's default [-1, 1]; no-op when unsupported.
+      void setClipControlZeroToOne(bool zeroToOne);
    }
    inline float getFrameDelta() {return Internal::frameDeltaOverridden ? Internal::frameDeltaOverride : GetFrameTime();}
    namespace Internal {

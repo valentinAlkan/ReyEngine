@@ -9,10 +9,13 @@ Handled Button::_unhandled_input(const InputEvent& event) {
       case InputEventKey::ID:{
          auto &kbEvent = event.toEvent<InputEventKey>();
          switch (kbEvent.key){
+            case InputInterface::KeyCode::KEY_SPACE:
             case InputInterface::KeyCode::KEY_ENTER:
             case InputInterface::KeyCode::KEY_KP_ENTER:
                if (kbEvent.isDown && !kbEvent.isRepeat && isFocused()){
-                  click();
+                  if (_isToggle) setDown(!_down);
+                  else click();
+                  return this;
                }
          }
       }break;
@@ -21,7 +24,7 @@ Handled Button::_unhandled_input(const InputEvent& event) {
          if (mbEvent.button == InputInterface::MouseButton::LEFT) {
             bool isInside = event.isMouse().value()->isInside();
             bool isPress = mbEvent.isDown && isInside;
-            bool isRelease = isFocused() && !mbEvent.isDown;
+            bool isRelease = isFocused() && _drawState == DrawState::DOWN_PRESS && !mbEvent.isDown;
             if (mbEvent.isDown && !isInside && isFocused()) {
                setFocused(false);
                //clear focus when clicking down outside the button
@@ -36,14 +39,21 @@ Handled Button::_unhandled_input(const InputEvent& event) {
             }
             if (isRelease) {
                //mouse release
-               if (!_isToggle || _down) {
+               // (its state set before it's said: what hears of it asks what it is now)
+               if (!_isToggle) {
                   _down = false;
                   _drawState = DrawState::UP;
                   _on_up_publish(!isInside);
-               } else if (!_down) {
+               } else if (!isInside) {
+                  _drawState = _down ? DrawState::DOWN : DrawState::UP; //(let go off it: as it was)
+               } else if (_down) {
+                  _down = false;
+                  _drawState = DrawState::UP;
+                  _on_up_publish(false);
+               } else {
                   _down = true;
-                  _on_down_publish();
                   _drawState = DrawState::DOWN;
+                  _on_down_publish();
                }
                if (!isInside) {
                   setFocused(false);
@@ -84,10 +94,8 @@ void Button::_render2D() const {
    state.hot = isHovered();
    state.pressed = _drawState != DrawState::UP; //toggled on shows as held down
    state.focused = isFocused();
-   if (theme->drawPart(Style::Part::PushButton, state, rect)) {
-      drawTextCentered(text, rect.center(), *theme->font, state.disabled ? palette.textDisabled : palette.text, theme->font->size, theme->font->spacing);
-      return;
-   }
+   //the theme's own face, edge and focus, if it draws them; the icon and text go on it all the same
+   const bool themeDrewFace = theme->drawPart(Style::Part::PushButton, state, rect);
    ColorRGBA fill = palette.control;
    ColorRGBA border = palette.border;
    ColorRGBA textColor = palette.text;
@@ -106,13 +114,56 @@ void Button::_render2D() const {
       fill = palette.controlHover;
       border = palette.borderStrong;
    }
-   theme->drawBox(rect, fill, border);
-   if (isFocused()) theme->drawFocusRing(rect);
-   drawTextCentered(text, rect.center(), *theme->font, textColor, theme->font->size, theme->font->spacing);
+   const auto& look = theme->button;
+   const bool selected = isFocused() && getIsEnabled();
+   const bool hovered = isHovered() && getIsEnabled();
+   const float step = look.hoverSeconds > 0 ? getFrameDelta() / look.hoverSeconds : 1.f;
+   _hover = std::clamp(_hover + (hovered ? step : -step), 0.f, 1.f);
+   if (themeDrewFace) {
+      textColor = state.disabled ? palette.textDisabled : palette.text; //(not the accent's, toggled on)
+   } else if (look.flat) {
+      if (selected || _down || _drawState == DrawState::DOWN_PRESS) {
+         textColor = palette.onAccent;
+         drawRectangle(rect, _drawState == DrawState::DOWN_PRESS || hovered ? palette.accentHover : palette.accent);
+      } else if (_hover > 0) {
+         auto tint = palette.controlHover;
+         tint.a = (unsigned char)(tint.a * _hover);
+         drawRectangle(rect, tint);
+         if (look.indicator) {
+            const float height = rect.height * _hover;
+            drawRectangle(Rect<float>(0,(rect.height-height)/2,4,height), palette.accent);
+            if (hovered) textColor = palette.accentHover;
+         }
+      }
+   } else {
+      theme->drawBox(rect, fill, border);
+      if (selected) theme->drawFocusRing(rect);
+   }
+   if (!themeDrewFace && selected && look.indicator) drawRectangle(Rect<float>(0,0,4,rect.height), palette.onAccent);
+   const auto& font = *theme->font;
+   const auto size = font.measure(text);
+   const float iconWidth = _icon ? look.iconSize + (text.empty() ? 0 : look.iconGap) : 0;
+   const float width = iconWidth + size.x;
+   float x = (rect.width - width) / 2;
+   if (look.alignment == Style::ButtonLook::Align::LEFT) x = theme->metrics.padX;
+   if (look.alignment == Style::ButtonLook::Align::RIGHT) x = rect.width - theme->metrics.padX - width;
+   if (look.flat && look.indicator && look.alignment == Style::ButtonLook::Align::LEFT)
+      x += std::min(8.f, std::max(0.f, rect.width - x - width)) * _hover;
+   if (_icon) {
+      const float ix = look.trailingIcon ? x + width - look.iconSize : x;
+      _icon({ix, (rect.height-look.iconSize)/2, look.iconSize, look.iconSize}, textColor);
+      if (!look.trailingIcon) x += iconWidth;
+   }
+   const float y = (rect.height - size.y) / 2;
+   if (theme->textShadow && !selected) drawText(text, {x+1,y+1}, font, ColorRGBA(0,0,0,160), font.size, font.spacing);
+   drawText(text, {x,y}, font, textColor, font.size, font.spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool Button::getDown() const {
+   // a toggle: whether it's on (not whether it's being pressed, which doesn't change that till it's let go); a button
+   // that isn't: whether it's held down
+   if (_isToggle) return _down;
    return _drawState == DrawState::DOWN || _drawState == DrawState::DOWN_PRESS;
 }
 

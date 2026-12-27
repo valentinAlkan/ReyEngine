@@ -33,6 +33,13 @@ namespace ReyEngine::Physics3D {
       /// where a point that was at local, relative to where it started, is now
       [[nodiscard]] V3 point(const V3& fromStart) const {return _center + _axes[0] * fromStart.x + _axes[1] * fromStart.y + _axes[2] * fromStart.z;}
       [[nodiscard]] bool isAsleep() const {return _asleep;}
+      /// how hard it struck something in its last step: its speed into the surface (0: it struck nothing), for a sound
+      /// (asleep, it isn't stepped: this is still the step it fell asleep in)
+      [[nodiscard]] float getLastHit() const {return _lastHit;}
+      /// to look again at what's under it, when that may have gone (it sleeps again at once if it's still held)
+      void wake() {_asleep = false;}
+      /// pushed: its speed changed by this much, at once (a blast throwing it); it wakes
+      void push(const V3& change) {_velocity = _velocity + change; _asleep = false;}
       /// its long axis now (unit; zero for a ball)
       [[nodiscard]] V3 getLongAxis() const {return point(_longAxis) - _center;}
       [[nodiscard]] const DebrisSettings& getSettings() const {return _settings;}
@@ -45,5 +52,6 @@ namespace ReyEngine::Physics3D {
       std::array<V3, 3> _axes{V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
       V3 _longAxis;                   //unit, as it started
       bool _asleep = false;
+      float _lastHit = 0;
    };
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <vector>
 #include "ReyEngine3D.h"
@@ -66,17 +67,33 @@ namespace ReyEngine {
       ~ReyMaterial();
       void setColor(const ColorRGBA& color){_material.maps[MATERIAL_MAP_DIFFUSE].color = (Color)color;}
       [[nodiscard]] ColorRGBA getColor() const {return _material.maps[MATERIAL_MAP_DIFFUSE].color;}
+      /// Supply a repeating, mipmapped diffuse texture. The texture may be shared with other materials.
+      void setTiledTexture(const std::shared_ptr<ReyTexture>& texture);
+      void setFinish(float strength, float roughness);
       void setTexture(const std::shared_ptr<ReyTexture>& texture);
       [[nodiscard]] const std::shared_ptr<ReyTexture>& getTexture() const {return _texture;}
       //null restores raylib's default shader
       void setShader(const std::shared_ptr<ReyShader>& shader);
       [[nodiscard]] const std::shared_ptr<ReyShader>& getShader() const {return _shader;}
+      /// Depth bias for decals and thin overlays (standard OpenGL sign: negative pulls toward the camera;
+      /// automatically negated under Reversed-Z). Zero disables polygon offset.
+      void setPolygonOffset(float factor, float units){_polygonOffsetFactor = factor; _polygonOffsetUnits = units;}
+      [[nodiscard]] float getPolygonOffsetFactor() const {return _polygonOffsetFactor;}
+      [[nodiscard]] float getPolygonOffsetUnits() const {return _polygonOffsetUnits;}
+      [[nodiscard]] bool hasPolygonOffset() const {return _polygonOffsetFactor != 0.f || _polygonOffsetUnits != 0.f;}
       [[nodiscard]] const Material& getMaterial() const {return _material;}
    private:
       Material _material = {};
       std::shared_ptr<ReyShader> _shader;
       std::shared_ptr<ReyTexture> _texture;
+      float _polygonOffsetFactor = 0.f;
+      float _polygonOffsetUnits = 0.f;
    };
+
+   /// A texture drawn once with the engine's 2D draw calls (drawRectangle, drawText, ...), in pixels from its top left,
+   /// y down, then kept: a sign's face, a label. Mipmapped, filtered for viewing at a slant (trilinear, 8x anisotropic)
+   /// and clamped at its edges; texture v = 0 is its top. Null if it couldn't be made. Main thread only (it draws on the GPU).
+   [[nodiscard]] std::shared_ptr<ReyTexture> bakeTexture(const Size<int>& size, const ColorRGBA& background, const std::function<void()>& draw);
 
    /// Owns a raylib Model (its meshes and materials) loaded from disk.
    class ReyModel {

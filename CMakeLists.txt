@@ -163,6 +163,14 @@ add_library(ReyEngineComponentPhysics3D STATIC
     src/physics3d/PhysicsWorld3D.cpp
     src/physics3d/CharacterController3D.cpp
     src/physics3d/Debris3D.cpp
+    src/physics3d/Convex3D.cpp
+    src/physics3d/Destructible3D.cpp
+    src/physics3d/ConvexHull3D.cpp
+    src/physics3d/RigidBodies3D.cpp
+    src/physics3d/Structure3D.cpp
+    src/physics3d/NavGrid3D.cpp
+    src/physics3d/Vehicle3D.cpp
+    src/physics3d/Crumple3D.cpp
 )
 target_include_directories(ReyEngineComponentPhysics3D PUBLIC src/physics3d)
 target_link_libraries(ReyEngineComponentPhysics3D PUBLIC ReyEngineMath3D ReyEngineDMath)
@@ -174,6 +182,15 @@ rey_dmath_guard(ReyEngineComponentPhysics3D
     src/physics3d/PhysicsWorld3D.cpp src/physics3d/PhysicsWorld3D.h
     src/physics3d/CharacterController3D.cpp src/physics3d/CharacterController3D.h
     src/physics3d/Debris3D.cpp src/physics3d/Debris3D.h
+    src/physics3d/Convex3D.cpp src/physics3d/Convex3D.h
+    src/physics3d/Destructible3D.cpp src/physics3d/Destructible3D.h
+    src/physics3d/RigidMath3D.h
+    src/physics3d/ConvexHull3D.cpp src/physics3d/ConvexHull3D.h
+    src/physics3d/RigidBodies3D.cpp src/physics3d/RigidBodies3D.h
+    src/physics3d/Structure3D.cpp src/physics3d/Structure3D.h
+    src/physics3d/NavGrid3D.cpp src/physics3d/NavGrid3D.h
+    src/physics3d/Vehicle3D.cpp src/physics3d/Vehicle3D.h
+    src/physics3d/Crumple3D.cpp src/physics3d/Crumple3D.h
     src/math/ReyMath3D.h
 )
 
@@ -246,6 +263,7 @@ add_library(ReyEngine2D STATIC
         src/engine/TextEditHandler.cpp
         src/engine/Positionable2D.cpp
         src/engine/Window.cpp
+        src/engine/GpuTimer.cpp
         src/engine/TestServer.cpp
         src/engine/Replay.cpp
         src/engine/TestServerSocket.c
@@ -256,6 +274,7 @@ add_library(ReyEngine2D STATIC
         src/engine/Application.cpp
         src/engine/ReyEngine.cpp
         src/engine/TypeTree.cpp
+        src/audio/Sound.cpp
 
         src/components/SystemTime.cpp
         src/components/Platform.cpp
@@ -267,6 +286,7 @@ add_library(ReyEngine2D STATIC
         src/2d/LineEdit.cpp
         src/2d/RichTextEditor.cpp
         src/2d/TabContainer.cpp
+        src/2d/Splitter.cpp
         src/2d/ScrollArea.cpp
         src/2d/TextureRect.cpp
         src/2d/Sprite.cpp
@@ -285,6 +305,7 @@ add_library(ReyEngine2D STATIC
 
 target_include_directories(ReyEngine2D PUBLIC
         src
+        src/audio
         src/engine
         src/meta
         src/2d
@@ -309,8 +330,13 @@ add_library(ReyEngine3D STATIC
         src/3d/Node3D.cpp
         src/3d/MeshInstance3D.cpp
         src/3d/LineMesh3D.cpp
+        src/3d/Particles3D.cpp
+        src/3d/Lines3D.cpp
         src/3d/SkinnedModel3D.cpp
+        src/3d/Sky3D.cpp
 )
+# (the sky's painted once, pixel by pixel: always optimised, or it takes seconds in a debug build)
+set_source_files_properties(src/3d/Sky3D.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 # most stuff is linked against and included with ReyEngine2D already. Since ReyEngine3D is linked against ReyEngine2D,
 # there's no need to link against much new stuff (for now)
@@ -422,13 +448,30 @@ endif()
 
 # Headless unit tests: no window, each a program whose exit code is how many checks failed. Run with ctest.
 if(REY_ENABLE_UNIT_TESTS)
+    add_executable(ReyFocusGroupTest test/focusGroupTest.cpp)
+    target_link_libraries(ReyFocusGroupTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyFocusGroupTest COMMAND ReyFocusGroupTest)
     message(STATUS "REY_ENABLE_UNIT_TESTS is ON. Building ReyEngine unit tests")
     enable_testing()
     # the maths types alone: proves ReyMath3D.h needs nothing of raylib
     add_executable(ReyMath3DTest test/unit/math3dTest.cpp)
     target_link_libraries(ReyMath3DTest PRIVATE ReyEngineMath3D)
     add_test(NAME ReyMath3DTest COMMAND ReyMath3DTest)
+    # how loud and from which side a sound is heard: maths only, no raylib
+    add_executable(ReyHearing3DTest test/unit/hearing3dTest.cpp)
+    target_link_libraries(ReyHearing3DTest PRIVATE ReyEngineMath3D)
+    target_include_directories(ReyHearing3DTest PRIVATE src/audio)
+    add_test(NAME ReyHearing3DTest COMMAND ReyHearing3DTest)
+    # sounds load without an audio device, and don't play
+    add_executable(ReySoundTest test/unit/soundTest.cpp)
+    target_link_libraries(ReySoundTest PRIVATE ReyEngine2D)
+    add_test(NAME ReySoundTest COMMAND ReySoundTest)
     # and against raylib: the conversions, and that they agree with raylib's own maths
+    # the shapes drawn without a mesh, and the order see-through things are drawn in: no window needed
+    add_executable(ReyShapes3DTest test/unit/shapes3dTest.cpp)
+    target_link_libraries(ReyShapes3DTest PRIVATE ReyEngineMath3D)
+    target_include_directories(ReyShapes3DTest PRIVATE src/3d)
+    add_test(NAME ReyShapes3DTest COMMAND ReyShapes3DTest)
     add_executable(ReyMath3DRaylibTest test/unit/math3dRaylibTest.cpp)
     target_link_libraries(ReyMath3DRaylibTest PRIVATE ReyEngine2D)
     add_test(NAME ReyMath3DRaylibTest COMMAND ReyMath3DRaylibTest)
@@ -449,16 +492,107 @@ if(REY_ENABLE_UNIT_TESTS)
     add_executable(ReyFixedStepTest test/unit/fixedStepTest.cpp)
     target_link_libraries(ReyFixedStepTest PRIVATE ReyEngine2D)
     add_test(NAME ReyFixedStepTest COMMAND ReyFixedStepTest)
+    # a run recorded and played back: in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyReplayTest test/unit/replayTest.cpp)
+    target_link_libraries(ReyReplayTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyReplayTest COMMAND ReyReplayTest)
+    set_tests_properties(ReyReplayTest PROPERTIES SKIP_RETURN_CODE 77)
+    # the splitter's sharing out of its length
+    add_executable(ReySplitterTest test/unit/splitterTest.cpp)
+    target_link_libraries(ReySplitterTest PRIVATE ReyEngine2D)
+    add_test(NAME ReySplitterTest COMMAND ReySplitterTest)
+    # modality and focus, on a canvas in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyModalTest test/unit/modalTest.cpp)
+    target_link_libraries(ReyModalTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyModalTest COMMAND ReyModalTest)
+    set_tests_properties(ReyModalTest PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    # events: who's called, as subscribers and publishers come and go
+    add_executable(ReyEventTest test/unit/eventTest.cpp)
+    target_link_libraries(ReyEventTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyEventTest COMMAND ReyEventTest)
+    # small helpers: rectangles, vectors, circles, transforms, and splitting text
+    add_executable(ReyHelpersTest test/unit/helpersTest.cpp)
+    target_link_libraries(ReyHelpersTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyHelpersTest COMMAND ReyHelpersTest)
+    # where widgets are on a canvas whose camera is panned, zoomed or turned, in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyCanvasCameraTest test/unit/canvasCameraTest.cpp)
+    target_link_libraries(ReyCanvasCameraTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyCanvasCameraTest COMMAND ReyCanvasCameraTest)
+    set_tests_properties(ReyCanvasCameraTest PROPERTIES SKIP_RETURN_CODE 77)
+    # what's drawn on such a canvas, clipped or in a canvas of its own, and clicks on it, in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyCanvasDrawTest test/unit/canvasDrawTest.cpp)
+    target_link_libraries(ReyCanvasDrawTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyCanvasDrawTest COMMAND ReyCanvasDrawTest)
+    set_tests_properties(ReyCanvasDrawTest PROPERTIES SKIP_RETURN_CODE 77)
+    # where nested widgets are, and a layout's ratios as children come and go, in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyLayoutTest test/unit/layoutTest.cpp)
+    target_link_libraries(ReyLayoutTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyLayoutTest COMMAND ReyLayoutTest)
+    set_tests_properties(ReyLayoutTest PROPERTIES SKIP_RETURN_CODE 77)
+    # textures and shaders, in a hidden window (skipped with nowhere to open one)
+    add_executable(ReyGpuResourceTest test/unit/gpuResourceTest.cpp)
+    target_link_libraries(ReyGpuResourceTest PRIVATE ReyEngine2D)
+    add_test(NAME ReyGpuResourceTest COMMAND ReyGpuResourceTest)
+    set_tests_properties(ReyGpuResourceTest PROPERTIES SKIP_RETURN_CODE 77)
+    # what a path's "~" means, and reading a file
+    add_executable(ReyPathTest test/unit/pathTest.cpp)
+    target_link_libraries(ReyPathTest PRIVATE ReyEngineComponentFilesystem ReyEngineComponentLogger)
+    add_test(NAME ReyPathTest COMMAND ReyPathTest)
     # 3D physics, without raylib: geometry, the tree, the world's queries, and the character controller
     add_executable(ReyPhysics3DTest test/unit/physics3dTest.cpp)
     target_link_libraries(ReyPhysics3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyPhysics3DTest COMMAND ReyPhysics3DTest)
+    # the sky's picture: painted without a window
+    add_executable(ReySky3DTest test/unit/sky3dTest.cpp)
+    target_link_libraries(ReySky3DTest PRIVATE ReyEngine3D)
+    add_test(NAME ReySky3DTest COMMAND ReySky3DTest)
+    # flat things at one height drawn in order: their pixels, from a hidden window (skipped with nowhere to open one)
+    add_executable(ReyDecal3DTest test/unit/decal3dTest.cpp)
+    target_link_libraries(ReyDecal3DTest PRIVATE ReyEngine3D)
+    add_test(NAME ReyDecal3DTest COMMAND ReyDecal3DTest)
+    set_tests_properties(ReyDecal3DTest PROPERTIES SKIP_RETURN_CODE 77)
+    # skinned models' textures: one texture of their images, nearest or smooth, drawn in one go as part by part
+    add_executable(ReySkinnedTexture3DTest test/unit/skinnedTexture3dTest.cpp)
+    target_link_libraries(ReySkinnedTexture3DTest PRIVATE ReyEngine3D)
+    add_test(NAME ReySkinnedTexture3DTest COMMAND ReySkinnedTexture3DTest)
+    set_tests_properties(ReySkinnedTexture3DTest PROPERTIES SKIP_RETURN_CODE 77)
+    add_executable(ReyTypeTreeCastTest test/unit/typeTreeCastTest.cpp)
+    target_link_libraries(ReyTypeTreeCastTest PRIVATE ReyEngine3D)
+    add_test(NAME ReyTypeTreeCastTest COMMAND ReyTypeTreeCastTest)
+    add_executable(ReyFrustum3DTest test/unit/frustum3dTest.cpp)
+    target_link_libraries(ReyFrustum3DTest PRIVATE ReyEngine3D)
+    add_test(NAME ReyFrustum3DTest COMMAND ReyFrustum3DTest ${CMAKE_CURRENT_SOURCE_DIR}/test/unit/data)
     add_executable(ReyDebris3DTest test/unit/debris3dTest.cpp)
     target_link_libraries(ReyDebris3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyDebris3DTest COMMAND ReyDebris3DTest)
+    add_executable(ReyNavGrid3DTest test/unit/navGrid3dTest.cpp)
+    target_link_libraries(ReyNavGrid3DTest PRIVATE ReyEngineComponentPhysics3D)
+    add_test(NAME ReyNavGrid3DTest COMMAND ReyNavGrid3DTest)
+    add_executable(ReyDestructible3DTest test/unit/destructible3dTest.cpp)
+    target_link_libraries(ReyDestructible3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyDestructible3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyDestructible3DTest COMMAND ReyDestructible3DTest)
+    add_executable(ReyDestructibleCollision3DTest test/unit/destructibleCollision3dTest.cpp)
+    target_link_libraries(ReyDestructibleCollision3DTest PRIVATE ReyEngineComponentPhysics3D)
+    add_test(NAME ReyDestructibleCollision3DTest COMMAND ReyDestructibleCollision3DTest)
+    # rigid bodies: convex hulls' mass and contacts, and the solver (stacking, friction, bouncing, sleeping, determinism)
+    add_executable(ReyRigidBodies3DTest test/unit/rigidBodies3dTest.cpp)
+    target_link_libraries(ReyRigidBodies3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyRigidBodies3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyRigidBodies3DTest COMMAND ReyRigidBodies3DTest)
     add_executable(ReyCharacterController3DTest test/unit/characterController3dTest.cpp)
     target_link_libraries(ReyCharacterController3DTest PRIVATE ReyEngineComponentPhysics3D)
     add_test(NAME ReyCharacterController3DTest COMMAND ReyCharacterController3DTest)
+    # a wheeled vehicle: settling, driving, shifting, braking, turning, climbing, kerbs, righting, determinism
+    add_executable(ReyVehicle3DTest test/unit/vehicle3dTest.cpp)
+    target_link_libraries(ReyVehicle3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyVehicle3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyVehicle3DTest COMMAND ReyVehicle3DTest)
+    # a lattice that crumples: energy taken giving way, deeper the faster, only where weak, poles, rigid motion out, the grid
+    add_executable(ReyCrumple3DTest test/unit/crumple3dTest.cpp)
+    target_link_libraries(ReyCrumple3DTest PRIVATE ReyEngineComponentPhysics3D)
+    target_compile_options(ReyCrumple3DTest PRIVATE -ffp-contract=off)
+    add_test(NAME ReyCrumple3DTest COMMAND ReyCrumple3DTest)
 endif()
 
 ##########################################

@@ -27,7 +27,7 @@ namespace ReyEngine {
 
          auto logFrag = [](const auto& fragFile) {
             if (auto handleResult = fragFile.openReadOnly(); handleResult.has_value()) {
-               Logger::debug() << "Loading fragment shader:\n" << (*handleResult)->readFile().data() << std::endl;
+               Logger::debug() << "Loading fragment shader:\n" << (*handleResult)->readFileAsString() << std::endl;
             } else {
                Logger::error() << "Failed to open fragment shader file: " << handleResult.error().what() << std::endl;
                throw ReyError("Unable to open fragment shader file");
@@ -35,7 +35,7 @@ namespace ReyEngine {
          };
          auto logVert = [](const auto& vertFile) {
             if (auto handleResult = vertFile.openReadOnly(); handleResult.has_value()) {
-               Logger::debug() << "Loading vertex shader:\n" << (*handleResult)->readFile().data() << std::endl;
+               Logger::debug() << "Loading vertex shader:\n" << (*handleResult)->readFileAsString() << std::endl;
             } else {
                Logger::error() << "Failed to open vertex shader file: " << handleResult.error().what() << std::endl;
                throw ReyError("Unable to open vertex shader file: ");
@@ -117,7 +117,7 @@ namespace ReyEngine {
 
    struct VertexOnlyShaderPrototype : public ReyEngine::Internal::ShaderPrototype {
       static VertexOnlyShaderPrototype fromFile(const ReyEngine::FileSystem::File& file){
-         if (auto proto = Internal::loadShaderfromFile<Internal::ShaderType::FRAGMENT>(file)){
+         if (auto proto = Internal::loadShaderfromFile<Internal::ShaderType::VERTEX>(file)){
             VertexOnlyShaderPrototype s;
             s.shader = proto.value();
             return s;
@@ -125,7 +125,7 @@ namespace ReyEngine {
          _throw;
       }
       static VertexOnlyShaderPrototype fromMemory(const std::string& data){
-         if (auto proto = Internal::loadShaderfromString<Internal::ShaderType::FRAGMENT>(data)){
+         if (auto proto = Internal::loadShaderfromString<Internal::ShaderType::VERTEX>(data)){
             VertexOnlyShaderPrototype s;
             s.shader = proto.value();
             return s;
@@ -297,6 +297,12 @@ namespace ReyEngine {
       void setLocation(ShaderLocationIndex index, const std::string& uniformName){
          _shader.locs[index] = GetShaderLocation(_shader, uniformName.c_str());
       }
+      /// a uniform's location (-1 if the shader hasn't it), looked up once and kept: for what's set every draw
+      [[nodiscard]] int location(std::string_view uniformName){
+         auto found = _locations.find(uniformName);
+         if (found == _locations.end()) found = _locations.emplace(std::string(uniformName), GetShaderLocation(_shader, std::string(uniformName).c_str())).first;
+         return found->second;
+      }
       static std::shared_ptr<ReyShader> makeFragment(const FragmentOnlyShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
       static std::shared_ptr<ReyShader> makeVertex(const VertexOnlyShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
       static std::shared_ptr<ReyShader> makeShader(const ShaderPrototype& p){return std::shared_ptr<ReyShader>(new ReyShader(p));}
@@ -320,6 +326,7 @@ namespace ReyEngine {
       Shader _shader = {0};
 
    private:
+      std::map<std::string, int, std::less<>> _locations; //(location's)
       static std::shared_ptr<ReyShader> _global_default_fragment_shader;
    };
 }

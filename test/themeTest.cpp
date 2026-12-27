@@ -301,11 +301,16 @@ int main(int argc, char** argv) {
    constexpr size_t ITEM_COUNT = 100000;
    auto treeTest = vlayoutr->make_child<Tree>("tree");
    auto treeRoot = treeTest->setRoot(Tree::createItem("root"));
-   //some branches, one open
-   for (int i = 0; i < 3; i++) {
-      auto branch = treeRoot->push_back(Tree::createItem("branch" + to_string(i)));
-      for (int j = 0; j < 3; j++) branch->push_back(Tree::createItem("leaf" + to_string(i) + "." + to_string(j)));
-      branch->setExpanded(i == 0);
+   //a few levels to open and shut, the first open
+   for (auto folder : {"Documents", "Pictures", "Music"}) {
+      auto item = Tree::createItem(folder);
+      for (auto sub : {"2025", "2026"}) {
+         auto year = Tree::createItem(sub);
+         for (auto leaf : {"notes.txt", "draft.txt"}) year->push_back(Tree::createItem(leaf));
+         item->push_back(std::move(year));
+      }
+      item->setExpanded(treeRoot->getChildren().empty());
+      treeRoot->push_back(std::move(item));
    }
    treeRoot->setExpanded(true);
 

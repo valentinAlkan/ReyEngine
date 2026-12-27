@@ -15,7 +15,7 @@ void LineEdit::render2D(RenderContext&) const {
    if (!themeDrewField) theme->drawBox(getSizeRect(), disabled ? palette.disabledFill : palette.field, palette.border);
    //the text stays inside the outline
    std::optional<ScopeScissor> scissor;
-   scissor.emplace(getGlobalTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
+   scissor.emplace(getRenderTransform(), getSizeRect().embiggen(-theme->metrics.borderWidth));
 
    auto& font = theme->font;
    const auto& input = getModel()->getText().str();
@@ -123,8 +123,8 @@ Handled LineEdit::_unhandled_input(const InputEvent& event) {
 
 ///////////////////////////////////////////////////////////////////////////////////////
 void LineEdit::_init() {
-   //one line of text and its padding; measured on sample text, so an empty placeholder doesn't collapse the box
-   setMaxSize(std::numeric_limits<float>::max(), measureText("Ag", theme->font).y + theme->metrics.padY * 2);
+   //as tall as a line of text (with no placeholder, an empty one measures nothing: the font's size, then)
+   setMaxSize(std::numeric_limits<float>::max(), std::max(measureText(_defaultText, theme->font).y, theme->font->size) + theme->metrics.padY * 2);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////

@@ -52,7 +52,7 @@ namespace ReyEngine {
 
          void render2D(RenderContext&) const override{
             if (_dstRect.size() != Vec2<float>(0,0) && !_isDefault) {
-               ScopeScissor scopeScissor(getGlobalTransform(), getSizeRect());
+               ScopeScissor scopeScissor(getRenderTransform(), getSizeRect());
                if constexpr (IsTextureRect<T>){
                   if (_texture && *_texture) {
                      drawTexture(*_texture, _srcRect, _dstRect, Colors::none);

@@ -48,6 +48,10 @@ namespace ReyEngine {
       [[nodiscard]] std::optional<Canvas*> getInputCanvas() override {return getCanvas();}
       Theme& getTheme(){return *theme;}
       const Theme& getTheme() const {return *theme;}
+      void setThemeRecursive(const std::shared_ptr<Theme>& replacement){
+         setTheme(replacement);
+         for (auto child : getChildrenAs<Widget>()) child->setThemeRecursive(replacement);
+      }
       auto& getThemePtr() {return theme;}
       const auto& getThemePtr() const {return theme;}
       void setTheme(const std::shared_ptr<Theme>& newTheme){theme = newTheme;}
@@ -72,6 +76,9 @@ namespace ReyEngine {
       [[nodiscard]] CanvasSpace<Pos<float>> toCanvasSpace(const Pos<float>&) const;
       [[nodiscard]] WindowSpace<Pos<float>> toWindowSpace(const Pos<float>&) const;
       [[nodiscard]] Transform2D getWindowTransform() const;
+      /// where this widget's drawn on its canvas: getCanvasTransform, through the canvas's camera if it's in its background.
+      /// What a ScopeScissor needs, and what undoes the mouse.
+      [[nodiscard]] CanvasSpace<Transform2D> getRenderTransform() const;
       void setEnabled(bool newState){_enabled = newState;}
       [[nodiscard]] bool getIsEnabled() const {return _enabled;}
       [[nodiscard]] bool getIgnoreOutsideInput() const {return _ignoreOutsideInput;}

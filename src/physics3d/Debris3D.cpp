@@ -34,6 +34,7 @@ void Debris3D::turn(float dt) {
 void Debris3D::bounceOff(const V3& n) {
    const float vn = _velocity.dot(n);
    if (vn >= 0) return; //leaving it already
+   _lastHit = std::max(_lastHit, -vn);
    // the push back, and friction along the surface in proportion to it (so resting, it's only the ground's drag)
    const V3 normal = n * vn;
    V3 along = _velocity - normal;
@@ -46,6 +47,7 @@ void Debris3D::bounceOff(const V3& n) {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void Debris3D::step(const PhysicsWorld3D& world, float dt) {
+   _lastHit = 0;
    if (_asleep || dt <= 0) return;
    const float r = _settings.radius;
    while (dt > 0) {

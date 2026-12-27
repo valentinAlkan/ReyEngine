@@ -268,10 +268,10 @@ void Tree::render2D(RenderContext& context) const{
    }
    //everything inside the theme's frame, if it has one
    const float inset = frameInset();
-   ScopeScissor insideFrame(getGlobalTransform(), getSizeRect().embiggen(-inset));
+   ScopeScissor insideFrame(getRenderTransform(), getSizeRect().embiggen(-inset));
    {
       //clip rows to the area under the header, left of the scrollbar gutter (inset when the bar shows)
-      ScopeScissor scissor(getGlobalTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
+      ScopeScissor scissor(getRenderTransform(), Rect<float>(0, header, viewportWidth(), rowsHeight()));
       //the hovered item is only updated as the mouse moves over the tree, so it goes stale once the mouse leaves, or
       //the rows move under it (scrolled, opened, removed): it only counts while the mouse is really over its row
       for (const auto& itemMeta : _windowDetails) {
@@ -281,14 +281,15 @@ void Tree::render2D(RenderContext& context) const{
          Rect<float> row = {pos, {viewportWidth(), rh}};
          ItemState state;
          state.hovered = _hoveredItem && _hoveredItem.value() == item && row.contains(mouse) && mouse.y >= header && mouse.y < getHeight();
-         state.selected = _selectedItem && _selectedItem.value() == item;
+         state.selected = (_selectedItem && _selectedItem.value() == item) || std::ranges::find(_alsoSelected, item) != _alsoSelected.end();
          state.enabled = item->_enabled;
          state.expandable = item->expandable && !item->_children.empty();
          state.expanded = item->expanded;
          state.depth = (int)item->_generation - (_hideRoot ? 1 : 0);
-         state.arrow = {state.depth * indentWidth(), pos.y, indentWidth(), rh};
+         state.arrow = {state.depth * getIndentWidth(), pos.y, getIndentWidth(), rh};
          renderItem(context, *item, row, state);
       }
+      renderLines(header, rh, offsetY);
    }
    if (header <= 0) return;
    auto spans = getColumnSpans();
@@ -298,7 +299,7 @@ void Tree::render2D(RenderContext& context) const{
       state.hovered = _headerHovered == column && !_resizing;
       state.pressed = _headerPressed == column;
       if (_sortColumn == column) state.sort = _sortOrder;
-      ScopeScissor scissor(getGlobalTransform(), rect);
+      ScopeScissor scissor(getRenderTransform(), rect);
       renderHeader(context, column, rect, state);
    }
 }
@@ -325,32 +326,85 @@ void Tree::renderItem(RenderContext& context, const TreeItem& item, const Rect<f
          drawRectangleRounded(pill, Theme::roundness(pill, theme->metrics.radius), theme->metrics.segments, highlightColor.value());
       }
    }
-   //the theme's expander mark, in the arrow's place
-   if (state.expandable && indentWidth() > 0) {
-      Style::PartState expander;
-      expander.checked = state.expanded;
-      expander.hot = state.hovered && state.arrow.contains(getLocalMousePos());
-      theme->drawPart(Style::Part::TreeExpander, expander, state.arrow);
-   }
    if (!_columns.empty()) {
       auto spans = getColumnSpans();
       for (size_t column = 0; column < _columns.size(); column++) {
          Rect<float> cell = {spans[column].first, row.y, spans[column].second, row.height};
-         ScopeScissor scissor(getGlobalTransform(), cell);
+         ScopeScissor scissor(getRenderTransform(), cell);
          renderCell(context, item, column, cell, state);
       }
       return;
    }
+   renderArrow(state);
+   Pos<float> textPos = {row.x + state.arrow.x + state.arrow.width + 2, row.y + (row.height - font->size) / 2};
    auto textColor = themeDrawsRows ? theme->partTextColor(Style::Part::ListItem, rowState) : state.enabled ? palette.text : palette.textDisabled;
-   if (indentWidth() > 0) {
-      //indented, with the arrow (if any) in the indent: no text marks
-      Pos<float> textPos = {row.x + (state.depth + 1) * indentWidth(), row.y + (row.height - font->size) / 2};
-      drawText(item.getText(), textPos, font, textColor, font->size, font->spacing);
+   drawText(item.getText(), textPos, font, textColor, font->size, font->spacing);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Tree::renderArrow(const ItemState& state) const {
+   if (!state.expandable) return;
+   //the theme's own mark, if it draws one
+   Style::PartState expander;
+   expander.checked = state.expanded;
+   expander.hot = state.hovered && state.arrow.contains(getLocalMousePos());
+   if (theme->drawPart(Style::Part::TreeExpander, expander, state.arrow)) return;
+   const auto& look = theme->tree;
+   ColorRGBA color = !state.enabled ? theme->palette.textDisabled : look.arrowMuted ? theme->palette.textMuted : theme->palette.text;
+   if (state.hovered && look.arrowMuted) color = theme->palette.text; //(the row under the mouse: brighter)
+   const float cx = std::round(state.arrow.x + state.arrow.width / 2), cy = std::round(state.arrow.y + state.arrow.height / 2);
+   const float s = look.arrowSize / 2;    //half across its wide side
+   const float d = look.arrowSize / 4;    //half along it, the way it points
+   // its three points: the wide side's ends, and its tip
+   Pos<float> a, b, tip;
+   using P = Pos<float>;
+   if (state.expanded) {a = P(cx - s, cy - d); b = P(cx + s, cy - d); tip = P(cx, cy + d);}
+   else {a = P(cx - d, cy - s); b = P(cx - d, cy + s); tip = P(cx + d, cy);}
+   if (look.arrow == Style::TreeLook::Arrow::TRIANGLE) {
+      // (a little bigger: filled, it reads smaller than a chevron)
+      const float g = 1.25f;
+      auto grow = [&](Pos<float> p){return Pos<float>(cx + (p.x - cx) * g, cy + (p.y - cy) * g);};
+      a = grow(a); b = grow(b); tip = grow(tip);
+      //(counterclockwise on screen, so it's drawn whichever way it points)
+      if (state.expanded) drawTriangle(a, tip, b, color);
+      else drawTriangle(a, b, tip, color);
       return;
    }
-   auto text = TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + item.getText();
-   Pos<float> textPos = {row.x + theme->metrics.padX, row.y + (row.height - font->size) / 2};
-   drawText(text, textPos, font, textColor, font->size, font->spacing);
+   const float t = look.arrowThickness;
+   drawLine(Line<float>(a, tip), t, color);
+   drawLine(Line<float>(tip, b), t, color);
+   if (t > 1.5f) for (const auto& p : {a, tip, b}) drawCircle(Circle(p, t / 2), color); //(round ends, and bend)
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Tree::renderLines(float header, float rh, float offsetY) const {
+   using Lines = Style::TreeLook::Lines;
+   const auto& look = theme->tree;
+   if (look.lines == Lines::NONE) return;
+   const float indent = getIndentWidth();
+   const int hidden = _hideRoot ? 1 : 0;
+   // each open row's (or the selected one's): down from under its arrow, past its children, a stub across to each
+   for (size_t i = 0; i < _windowDetails.size(); i++) {
+      const TreeItem* parent = _windowDetails[i].item;
+      if (!parent->expanded || parent->_children.empty()) continue;
+      if (look.lines == Lines::SELECTED && !(_selectedItem && _selectedItem.value() == parent)) continue;
+      const int depth = (int)parent->_generation - hidden;
+      const float x = std::round(depth * indent + indent / 2);
+      const float top = header + (float)(_windowDetails[i].visibleRowIndex + 1) * rh - offsetY;
+      float bottom = top;
+      for (size_t j = i + 1; j < _windowDetails.size(); j++) {
+         const TreeItem* row = _windowDetails[j].item;
+         const int rowDepth = (int)row->_generation - hidden;
+         if (rowDepth <= depth) break;
+         if (rowDepth != depth + 1) continue;
+         const float y = std::round(header + ((float)_windowDetails[j].visibleRowIndex + 0.5f) * rh - offsetY);
+         // a stub to its arrow, or (none) to just before its text
+         const float to = (depth + 1) * indent + (row->expandable && !row->_children.empty() ? indent / 2 - look.arrowSize / 2 - 1 : indent - 4);
+         drawLine(Line<float>({x, y}, {to, y}), look.lineThickness, look.lineColor);
+         bottom = y;
+      }
+      if (bottom > top) drawLine(Line<float>({x, top + 1}, {x, bottom}), look.lineThickness, look.lineColor);
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -360,8 +414,8 @@ void Tree::renderCell(RenderContext&, const TreeItem& item, size_t column, const
    std::string text = item.getCellText(column);
    float left = cell.x + PADDING;
    if (column == 0) {
-      if (indentWidth() > 0) left = cell.x + (state.depth + 1) * indentWidth();
-      else text = TreeItemImplDetails::buildExpansionText(const_cast<TreeItem*>(&item)) + text;
+      left = cell.x + (state.depth + 1) * getIndentWidth() + 2;
+      renderArrow(state);
    }
    float width = cell.x + cell.width - PADDING - left;
    text = fitText(text, width, *font);
@@ -671,10 +725,10 @@ Handled Tree::_unhandled_input(const InputEvent& event) {
              }
              auto itemAtClick = implDetailsAt.value()->item;
              //expand/shrink branch
-             if (!btnEvent.isDown && indentWidth() > 0 && !itemAtClick->_children.empty() && itemAtClick->getExpandable()) {
-                //a single click on its arrow, if rows have one
-                float arrowLeft = ((float)itemAtClick->_generation - (_hideRoot ? 1 : 0)) * indentWidth();
-                if (localPos.x >= arrowLeft && localPos.x < arrowLeft + indentWidth()) {
+             if (!btnEvent.isDown && !itemAtClick->_children.empty() && itemAtClick->getExpandable()) {
+                //a single click on its arrow
+                float arrowLeft = ((float)itemAtClick->_generation - (_hideRoot ? 1 : 0)) * getIndentWidth();
+                if (localPos.x >= arrowLeft && localPos.x < arrowLeft + getIndentWidth()) {
                    itemAtClick->setExpanded(!itemAtClick->getExpanded());
                    refresh();
                    _lastClicked.reset(); //so a quick second click on the arrow toggles it again, rather than counting as a double click
@@ -848,7 +902,8 @@ Size<float> Tree::measureContents() {
    ensureFresh();
    Size<float> retval;
    for (const auto& item : _visibleRows){
-      auto itemSize = measureText(TreeItemImplDetails::buildExpansionText(item) + item->_text, theme->font);
+      auto itemSize = measureText(item->_text, theme->font);
+      itemSize.x += ((float)item->_generation - (_hideRoot ? 1 : 0) + 1) * getIndentWidth() + 2 + theme->metrics.padX;
       if (itemSize.x > retval.x){
          retval.x = itemSize.x;
       }

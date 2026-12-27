@@ -181,11 +181,19 @@ namespace ReyEngine{
       /// Whether the tree makes itself as big as its contents whenever they change (when it isn't in a layout, which
       /// sizes it). On by default; turn it off for a tree given a size of its own, so it scrolls instead.
       void setSizeToContents(bool sizeToContents){_sizeToContents = sizeToContents;}
-      /// Pixels each generation is indented by. When set, a single click on an item's arrow (the indent just before
-      /// the item, see ItemState::arrow) expands or collapses it, as well as the double click. 0 (the default): only
-      /// the double click does.
+      /// Pixels each generation is indented by (0, the default: the theme's, Style::TreeLook::indent). A row's arrow is
+      /// in the indent just before its text (see ItemState::arrow): a single click on it expands or collapses it, as
+      /// does a double click on the row.
       void setIndentWidth(float width){_indentWidth = width;}
-      [[nodiscard]] float getIndentWidth() const {return _indentWidth;}
+      /// rows drawn as selected besides the selected one: a selection of several, which the tree's owner keeps (Shift
+      /// held as a row's clicked, say)
+      void setAlsoSelected(std::vector<const TreeItem*> items){_alsoSelected = std::move(items);}
+      [[nodiscard]] const std::vector<const TreeItem*>& getAlsoSelected() const {return _alsoSelected;}
+      [[nodiscard]] float getIndentWidth() const {
+         if (_indentWidth > 0) return _indentWidth;
+         //room for the theme's own expander marks when it draws them: they grow with the rows (its DPI)
+         return theme->hasPart(Style::Part::TreeExpander) ? rowHeight() : theme->tree.indent;
+      }
       /// how a row is to be drawn (see renderItem)
       struct ItemState {
          bool hovered = false;
@@ -194,7 +202,7 @@ namespace ReyEngine{
          bool expandable = false; //it has children it can show
          bool expanded = false;
          int depth = 0; //generations below the top row shown (the root, or its children if it's hidden)
-         Rect<float> arrow; //where its expand arrow goes, if the indent width is set (see setIndentWidth)
+         Rect<float> arrow; //where its expand arrow goes (see setIndentWidth)
       };
       /// Show the rows in columns, under a header of their titles. With none (the default), each row is just its item's
       /// text. Clicking a sortable column's header sorts the rows by it, upwards, then downwards, then back to the
@@ -272,18 +280,11 @@ namespace ReyEngine{
       //Stores extra details that the tree can use. Only materialized for rows in the scroll
       //window - the rest of the tree exists as bare TreeItem pointers in _visibleRows.
       struct TreeItemImplDetails{
-         static std::string buildExpansionText(TreeItem* item){
-            char c = item->expandable && !item->_children.empty() ? (item->expanded ? '-' : '+') : ' ';
-            long long generationOffset = item->_tree->_hideRoot ? -1 : 0;
-            return c + std::string(generationOffset + item->_generation, c);
-         }
          TreeItemImplDetails(TreeItem*& item, int visibleRowindex): item(item), visibleRowIndex(visibleRowindex){
-            expansionRegionText = buildExpansionText(item);
             //content space - unaffected by scrolling
             expansionIconClickRegion = {{0, visibleRowindex * item->_tree->rowHeight()}, {item->_tree->getWidth(), item->_tree->rowHeight()}};
          }
          ReyEngine::Rect<float> expansionIconClickRegion; //where we can click to determine if an item should be "expanded" or not;
-         std::string expansionRegionText;
          TreeItem* item;
          int visibleRowIndex = -1; //non-const: details live by value in the window vector
       };
@@ -295,6 +296,10 @@ namespace ReyEngine{
       /// rows another way: the tree still does the scrolling, hovering, selecting and expanding. The default draws
       /// the hover or selection highlight, then "+"/"-" and the item's text.
       virtual void renderItem(RenderContext& context, const TreeItem& item, const Rect<float>& row, const ItemState& state) const;
+      /// a row's arrow, as the theme draws them (Style::TreeLook), in its rect, if it has children to show
+      void renderArrow(const ItemState& state) const;
+      /// the lines from open rows down to their children, as the theme has them (Style::TreeLook::lines)
+      void renderLines(float header, float rowHeight, float offsetY) const;
       /// Draw one cell of a row, when there are columns (see setColumns): the default renderItem draws the row's
       /// highlight, then each of its cells, clipped to it. The default draws the cell's text, aligned as its column
       /// says, cut short with "..." if it doesn't fit; the first column's indented, with "+"/"-" before it.
@@ -328,11 +333,6 @@ namespace ReyEngine{
       [[nodiscard]] float scrollbarWidth() const {return theme ? theme->metrics.scrollbarWidth : 14.0f;}
       [[nodiscard]] float frameInset() const {return theme ? theme->metrics.frameWidth : 0.0f;}
       [[nodiscard]] float viewportWidth() const {return getWidth() - (_scroll.needsVBar() ? scrollbarWidth() + frameInset() : 0.0f);} //width minus the gutter when the bar shows
-      /// the indent per generation: the one set, or else room for the theme's expander marks when it draws them
-      [[nodiscard]] float indentWidth() const {
-         if (_indentWidth > 0) return _indentWidth;
-         return theme && theme->hasPart(Style::Part::TreeExpander) ? rowHeight() : 0;
-      }
       void updateScrollLayout(); //refresh scroll limits + bar rect from current content/viewport
       void ensureRowVisible(size_t visibleRowIndex);
       bool _allowSelect = false;
@@ -349,6 +349,7 @@ namespace ReyEngine{
       float _rowHeight = 0;   //see setRowHeight
       bool _sizeToContents = true;
       float _indentWidth = 0; //see setIndentWidth
+      std::vector<const TreeItem*> _alsoSelected; //see setAlsoSelected
       std::optional<TreeItem*> _hoveredItem;
       std::optional<TreeItem*> _lastClicked;
       std::optional<TreeItem*> _selectedItem;

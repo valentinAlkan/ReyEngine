@@ -1,10 +1,42 @@
 #include "ReyEngine.h"
+#include "../thirdParty/raylib/src/external/glad.h"
 #include "rlgl.h"
+#include "raymath.h"
 #include <cstring>
 #include "ReyEngineDefaultFont.h"
 
+extern "C" void (*glfwGetProcAddress(const char* procname))(void);
+
 using namespace ReyEngine;
 using namespace std;
+
+namespace {
+   constexpr GLenum REY_GL_LOWER_LEFT = 0x8CA1;
+   constexpr GLenum REY_GL_NEGATIVE_ONE_TO_ONE = 0x935E;
+   constexpr GLenum REY_GL_ZERO_TO_ONE = 0x935F;
+   using ClipControlFn = void (GLAD_API_PTR *)(GLenum, GLenum);
+
+   ClipControlFn loadClipControl() {
+      static bool probed = false;
+      static ClipControlFn fn = nullptr;
+      if (!probed) {
+         probed = true;
+         fn = reinterpret_cast<ClipControlFn>(glfwGetProcAddress("glClipControl"));
+         Logger::info() << "Depth buffer: " << (fn ? "32F Reversed-Z (glClipControl)" : "24-bit standard-Z (glClipControl unavailable)") << endl;
+      }
+      return fn;
+   }
+}
+
+bool ReyEngine::Internal::supportsReversedZ() {
+   return loadClipControl() != nullptr;
+}
+
+void ReyEngine::Internal::setClipControlZeroToOne(bool zeroToOne) {
+   if (auto fn = loadClipControl()) {
+      fn(REY_GL_LOWER_LEFT, zeroToOne ? REY_GL_ZERO_TO_ONE : REY_GL_NEGATIVE_ONE_TO_ONE);
+   }
+}
 
 /////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -68,13 +100,27 @@ Size<float> ReyEngine::getScreenSize() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   /// where to draw text so it lands on whole pixels (a font's glyphs drawn between pixels are smeared over two): the
+   /// point it's drawn at, moved by what it's off a pixel once it's where it's going (through the transforms pushed, and
+   /// the view's), when those only move things (no turning or scaling, where it can't be helped)
+   Vector2 onWholePixel(const ReyEngine::Pos<R_FLOAT>& pos) {
+      const Matrix m = MatrixMultiply(rlGetMatrixTransform(), rlGetMatrixModelview());
+      const Vector2 at{(float)pos.x, (float)pos.y};
+      if (m.m0 != 1 || m.m5 != 1 || m.m1 != 0 || m.m4 != 0) return at;
+      const Vector3 screen = Vector3Transform({at.x, at.y, 0}, m);
+      return {at.x + std::round(screen.x) - screen.x, at.y + std::round(screen.y) - screen.y};
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string &text, const Pos<R_FLOAT>& pos, const ReyEngineFont& font) {
    drawText(text, pos, font, font.color, font.size, font.spacing);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string& text, const Pos<R_FLOAT>& pos, const ReyEngine::ReyEngineFont& font, const ReyEngine::ColorRGBA& color, R_FLOAT size, R_FLOAT spacing) {
-   DrawTextPro(font.font, text.c_str(), {(float)pos.x, (float)pos.y}, {0, 0}, 0, size, spacing, color);
+   DrawTextPro(font.font, text.c_str(), onWholePixel(pos), {0, 0}, 0, size, spacing, color);
 }
 
 
@@ -109,7 +155,7 @@ void ReyEngine::drawText(const std::string &text, const Pos<R_FLOAT>& pos, const
 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawText(const std::string& text, const Pos<R_FLOAT>& pos, const std::shared_ptr<ReyEngineFont>& font, const ColorRGBA& color, R_FLOAT size, R_FLOAT spacing) {
-   DrawTextPro(font->font, text.c_str(), {(float)pos.x, (float)pos.y}, {0, 0}, 0, size, spacing, color);
+   DrawTextPro(font->font, text.c_str(), onWholePixel(pos), {0, 0}, 0, size, spacing, color);
 }
 
 
@@ -203,6 +249,11 @@ void ReyEngine::drawTriangleLines(const Pos<R_FLOAT>& a, const Pos<R_FLOAT>& b, 
 /////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::drawCircle(const Circle& circle, const ReyEngine::ColorRGBA &color) {
    DrawCircle((int)circle.center.x, (int)circle.center.y, circle.radius, color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void ReyEngine::drawRing(const Pos<R_FLOAT>& center, R_FLOAT innerRadius, R_FLOAT outerRadius, const ColorRGBA& color, int segments) {
+   DrawRing({center.x, center.y}, innerRadius, outerRadius, 0, 360, segments, color);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -341,6 +392,203 @@ void ReyEngine::popRenderScale(){
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+namespace {
+   // Whether what's being drawn to has a stencil, giving it one if it can: its depth buffer becomes one with a stencil too
+   // (a stencil of its own beside a float depth buffer isn't something every driver takes).
+   bool ensureStencil() {
+      const unsigned target = rlGetActiveFramebuffer();
+      GLint type = GL_NONE;
+      if (target == 0) { //the window's own
+         GLint bits = 0;
+         glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+         if (type != GL_NONE) glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &bits);
+         return bits > 0;
+      }
+      glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+      if (type != GL_NONE) return true;
+      glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &type);
+      if (type != GL_RENDERBUFFER) return false;
+      GLint depth = 0, width = 0, height = 0, format = 0;
+      glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &depth);
+      glBindRenderbuffer(GL_RENDERBUFFER, depth);
+      glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &width);
+      glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &height);
+      glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_INTERNAL_FORMAT, &format);
+      glRenderbufferStorage(GL_RENDERBUFFER, format == GL_DEPTH_COMPONENT32F ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8, width, height);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, depth);
+      const bool works = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+      if (!works) { //as it was
+         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+         glRenderbufferStorage(GL_RENDERBUFFER, format, width, height);
+      }
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+      return works;
+   }
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::ScopeScissor(const Rect<R_FLOAT>& r) {
+   push({r, {}});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::ScopeScissor(const CanvasSpace<Transform2D>& transform2D, const Rect<R_FLOAT>& r) {
+   const auto corners = r.transform(transform2D.get().matrix); //in order round it
+   push(makeRegion({corners.begin(), corners.end()}));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::~ScopeScissor() {
+   stack().pop_back();
+   apply();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void ScopeScissor::push(Region region) {
+   //a region can only ever shrink what's visible, never grow it back
+   if (!stack().empty()) region = overlap(region, stack().back());
+   _bounds = region.bounds;
+   stack().push_back(std::move(region));
+   apply();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::ScopeSuspend::ScopeSuspend() {
+   const bool clipping = !stack().empty();
+   _suspended.swap(stack());
+   if (clipping) apply();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::ScopeSuspend::~ScopeSuspend() {
+   stack().swap(_suspended);
+   if (!stack().empty()) apply();
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::vector<ScopeScissor::Region>& ScopeScissor::stack() {
+   static std::vector<Region> regions;
+   return regions;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::Region ScopeScissor::makeRegion(std::vector<Vec2<R_FLOAT>> corners) {
+   if (corners.size() < 3) return {};
+   Vec2<R_FLOAT> low = corners[0], high = corners[0];
+   for (const auto& c : corners) {
+      low = {std::min(low.x, c.x), std::min(low.y, c.y)};
+      high = {std::max(high.x, c.x), std::max(high.y, c.y)};
+   }
+   //upright if each side runs along or down, but for rounding (a quarter turn's sine and cosine aren't quite 0)
+   constexpr float STRAIGHT = 0.01f;
+   bool upright = true;
+   for (size_t i = 0; i < corners.size() && upright; i++) {
+      const auto& a = corners[i];
+      const auto& b = corners[(i + 1) % corners.size()];
+      upright = std::abs(a.x - b.x) < STRAIGHT || std::abs(a.y - b.y) < STRAIGHT;
+   }
+   if (upright) corners.clear();
+   return {{low.x, low.y, high.x - low.x, high.y - low.y}, std::move(corners)};
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+ScopeScissor::Region ScopeScissor::overlap(const Region& a, const Region& b) {
+   if (a.corners.empty() && b.corners.empty()) return {a.bounds.intersection(b.bounds), {}};
+   const auto cornersOf = [](const Region& region) -> std::vector<Vec2<R_FLOAT>> {
+      if (!region.corners.empty()) return region.corners;
+      const auto& r = region.bounds;
+      if (r.empty()) return {};
+      return {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()};
+   };
+   std::vector<Vec2<R_FLOAT>> kept = cornersOf(a);
+   const auto edges = cornersOf(b);
+   if (edges.empty()) return {};
+   //which way round b goes: a mirrored one goes the other way
+   float area = 0;
+   for (size_t i = 0; i < edges.size(); i++) {
+      const auto& p = edges[i];
+      const auto& q = edges[(i + 1) % edges.size()];
+      area += p.x * q.y - q.x * p.y;
+   }
+   const float side = area < 0 ? -1.f : 1.f;
+   //a, cut along each of b's sides in turn
+   for (size_t i = 0; i < edges.size() && !kept.empty(); i++) {
+      const auto& from = edges[i];
+      const auto& to = edges[(i + 1) % edges.size()];
+      const auto inside = [&](const Vec2<R_FLOAT>& p){return side * ((to.x - from.x) * (p.y - from.y) - (to.y - from.y) * (p.x - from.x));};
+      std::vector<Vec2<R_FLOAT>> cut;
+      for (size_t j = 0; j < kept.size(); j++) {
+         const auto& p = kept[j];
+         const auto& q = kept[(j + 1) % kept.size()];
+         const float atP = inside(p), atQ = inside(q);
+         if (atP >= 0) cut.push_back(p);
+         if ((atP > 0 && atQ < 0) || (atP < 0 && atQ > 0)) {
+            const float t = atP / (atP - atQ);
+            cut.push_back({p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t});
+         }
+      }
+      kept = std::move(cut);
+   }
+   return makeRegion(std::move(kept));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void ScopeScissor::apply() {
+   rlDrawRenderBatchActive(); //what's drawn so far was clipped as it was
+   glDisable(GL_STENCIL_TEST);
+   if (stack().empty()) {
+      EndScissorMode();
+      return;
+   }
+   const Region& region = stack().back();
+   const Rect<R_FLOAT>& r = region.bounds;
+   //regions are in logical coordinates; the scissor box is raw framebuffer pixels, so it has to follow the supersampling
+   const auto scale = getCurrentRenderScale();
+   if (region.corners.empty()) {
+      //the pixels whose middles are in it, as a rectangle drawn there fills
+      const int left = (int)std::round(r.x * scale), top = (int)std::round(r.y * scale);
+      BeginScissorMode(left, top, (int)std::round((r.x + r.width) * scale) - left, (int)std::round((r.y + r.height) * scale) - top);
+      return;
+   }
+   //turned: every pixel it touches, then the stencil for its shape
+   const int left = (int)std::floor(r.x * scale), top = (int)std::floor(r.y * scale);
+   BeginScissorMode(left, top, (int)std::ceil((r.x + r.width) * scale) - left, (int)std::ceil((r.y + r.height) * scale) - top);
+   if (!ensureStencil()) {
+      static bool warned = false;
+      if (!warned) Logger::warn() << "No stencil buffer: turned clip regions cut to the box about them" << endl;
+      warned = true;
+      return;
+   }
+   GLboolean colors[4];
+   glGetBooleanv(GL_COLOR_WRITEMASK, colors);
+   const bool culled = glIsEnabled(GL_CULL_FACE), depthTested = glIsEnabled(GL_DEPTH_TEST);
+   glDisable(GL_CULL_FACE); //a mirrored region goes round the other way
+   glDisable(GL_DEPTH_TEST);
+   glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+   glStencilMask(0xFF);
+   glClearStencil(0);
+   glClear(GL_STENCIL_BUFFER_BIT); //only inside the scissor box
+   glEnable(GL_STENCIL_TEST);
+   glStencilFunc(GL_ALWAYS, 1, 0xFF);
+   glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+   rlPushMatrix();
+   rlLoadIdentity(); //the corners are where they're drawn already
+   rlBegin(RL_TRIANGLES);
+   rlColor4ub(255, 255, 255, 255);
+   for (size_t i = 1; i + 1 < region.corners.size(); i++) {
+      for (const auto& c : {region.corners[0], region.corners[i], region.corners[i + 1]}) rlVertex2f(c.x, c.y);
+   }
+   rlEnd();
+   rlPopMatrix();
+   rlDrawRenderBatchActive();
+   glStencilFunc(GL_EQUAL, 1, 0xFF);
+   glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+   glColorMask(colors[0], colors[1], colors[2], colors[3]);
+   if (culled) glEnable(GL_CULL_FACE);
+   if (depthTested) glEnable(GL_DEPTH_TEST);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 void ReyEngine::RenderTarget::setDefaultRenderScale(float scale){
    g_defaultRenderScale = scale < 1.0f ? 1.0f : scale;
 }
@@ -379,7 +627,24 @@ void ReyEngine::RenderTarget::setSize(const Size<int> &newSize) {
       UnloadRenderTexture(_tex);
    }
    //allocate at the supersampled density; _size stays logical, which is all anyone else sees
-   _tex = LoadRenderTexture((int)(newSize.x * _renderScale), (int)(newSize.y * _renderScale));
+   const int pixelW = (int)(newSize.x * _renderScale);
+   const int pixelH = (int)(newSize.y * _renderScale);
+   _tex = LoadRenderTexture(pixelW, pixelH);
+   // Upgrade the FBO depth renderbuffer to 32-bit float when Reversed-Z is available, so 3D canvases get
+   // float depth without an extra offscreen pass or blit.
+   if (Internal::supportsReversedZ() && _tex.id > 0 && _tex.depth.id > 0 && glIsRenderbuffer(_tex.depth.id)) {
+      const unsigned previousFbo = rlGetActiveFramebuffer();
+      glBindRenderbuffer(GL_RENDERBUFFER, _tex.depth.id);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT32F, pixelW, pixelH);
+      glBindRenderbuffer(GL_RENDERBUFFER, 0);
+      rlEnableFramebuffer(_tex.id);
+      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+         glBindRenderbuffer(GL_RENDERBUFFER, _tex.depth.id);
+         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, pixelW, pixelH);
+         glBindRenderbuffer(GL_RENDERBUFFER, 0);
+      }
+      rlEnableFramebuffer(previousFbo);
+   }
    _texLoaded = true;
    _size = newSize;
    if (_renderScale != 1.0f) {

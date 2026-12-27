@@ -82,6 +82,38 @@ namespace ReyEngine {
          float dropButtonWidth = 20; //the arrow end of a combo box
       };
 
+      /////////////////////////////////////////////////////////////////////////////////////////
+      // How trees draw their rows' arrows (open: pointing down; shut: pointing right), and their indent
+      struct ButtonLook {
+         enum class Align {LEFT, CENTER, RIGHT};
+         Align alignment = Align::CENTER;
+         bool flat = false, indicator = false, trailingIcon = false;
+         float iconSize = 20, iconGap = 10, hoverSeconds = 0;
+      };
+
+      struct SliderLook {
+         enum class Appearance {SCROLLBAR, SLIDER, PROGRESS, SEGMENTED};
+         Appearance appearance = Appearance::SCROLLBAR;
+         bool reverse = false;
+         float trackThickness = 5, grabberSize = 12, segmentSpacing = 3;
+         int segments = 10;
+         std::optional<bool> showGrabber, showNudgeButtons, showFill;
+      };
+
+      struct TreeLook {
+         enum class Arrow {CHEVRON, TRIANGLE};
+         Arrow arrow = Arrow::CHEVRON;
+         float indent = 18;            //pixels a generation in; its arrow in the middle of it
+         float arrowSize = 9;          //across its wide side
+         float arrowThickness = 1.5f;  //a chevron's strokes (rounded at their ends and the bend)
+         bool arrowMuted = true;       //the muted text colour (else the text's)
+         /// lines from an open row's arrow down to its children: none, the selected row's only, or every open row's
+         enum class Lines {NONE, SELECTED, ALL};
+         Lines lines = Lines::NONE;
+         ColorRGBA lineColor {0x9A, 0xA1, 0xAC, 0x80};
+         float lineThickness = 1;
+      };
+
       template <typename T>
       struct Margins {
          Margins() = default;
@@ -149,6 +181,11 @@ namespace ReyEngine {
 
       Style::Palette palette;
       Style::Metrics metrics;
+      Style::TreeLook tree;
+      Style::ButtonLook button;
+      Style::SliderLook slider;
+      std::shared_ptr<ReyEngineFont> heading, caption, monospace;
+      bool textShadow = false;
       std::shared_ptr<ReyEngine::ReyEngineFont> font;
       float layoutMargin = 2; //only used by layouts - adds space BETWEEN all children
       Style::Margins<float> widgetPadding; //only used for anchoring - adds pixel buffer around our edges - this is usually the one you want
@@ -162,6 +199,8 @@ namespace ReyEngine {
       std::shared_ptr<Theme> copy(const std::string& newThemeName){
          auto newTheme = _clone();
          newTheme->name = newThemeName;
+         for (auto* role : {&newTheme->font, &newTheme->heading, &newTheme->caption, &newTheme->monospace})
+            if (*role) *role = std::make_shared<ReyEngineFont>(**role);
          return newTheme;
       }
 
