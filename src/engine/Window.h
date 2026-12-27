@@ -77,6 +77,9 @@ namespace ReyEngine{
       /// physics steps a second (see Processable::_physics_process). 120 unless set.
       void setPhysicsRate(int stepsPerSecond){_physicsClock.setRate(stepsPerSecond);}
       [[nodiscard]] const FixedStep& getPhysicsClock() const {return _physicsClock;}
+      /// physics from here as if the window had just opened: no time carried over. For a run that starts part way through
+      /// (one recorded from there, say), so it steps the same as when it's played back from the start.
+      void resetPhysicsClock(){_physicsClock.reset();}
    protected:
       Window(const std::string& title, int width, int height, const std::vector<WindowFlags>& flags, int targetFPS = 0);
       void initialize(std::optional<std::unique_ptr<TypeNode>> root);
