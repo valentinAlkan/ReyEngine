@@ -961,7 +961,7 @@ namespace ReyEngine {
          return (point.y >= y && point.y < y + height);
       }
       [[nodiscard]] constexpr inline bool contains(const Rect<T>& other) const {
-         return other.x >= x && other.y >= y && other.width <= width && other.height <= height;
+         return other.x >= x && other.y >= y && other.x + other.width <= x + width && other.y + other.height <= y + height;
       }
       [[nodiscard]] constexpr inline bool contains(const Vec2<T>& point) const {
          return containsX(point) && containsY(point);
@@ -1036,6 +1036,20 @@ namespace ReyEngine {
       [[nodiscard]] constexpr inline bool collides(const Rect& other) const {
          return ((x < (other.x + other.width) && (x + width) > other.x) &&
                  (y < (other.y + other.height) && (y + height) > other.y));
+      }
+      /// whether a line (from its one end to the other) crosses, touches or is inside it, its edges included
+      [[nodiscard]] constexpr inline bool collides(const Line<T>& line) const {
+         //what's left of the line, as fractions of its length, once cut to each pair of sides in turn
+         double from = 0, to = 1;
+         auto cut = [&](double start, double end, double low, double high){
+            const double along = end - start;
+            if (along == 0) return start >= low && start <= high;
+            const double a = (low - start) / along, b = (high - start) / along;
+            from = std::max(from, std::min(a, b));
+            to = std::min(to, std::max(a, b));
+            return from <= to;
+         };
+         return cut(line.a.x, line.b.x, x, x + width) && cut(line.a.y, line.b.y, y, y + height);
       }
 
       ///stops at 3 because that's the same as 4
@@ -1259,6 +1273,12 @@ namespace ReyEngine {
          corners[2] = bottomRight().transform(m);
          corners[3] = bottomLeft().transform(m);
          return corners;
+      }
+      /// its edges, transformed: top, right, bottom, left, each on from the one before
+      [[nodiscard]] constexpr inline std::array<Line<R_FLOAT>, 4> transformLines(const Matrix& m) const {
+         const auto c = transform(m);
+         auto edge = [&](size_t from, size_t to){return Line<R_FLOAT>(Pos<R_FLOAT>(c[from]), Pos<R_FLOAT>(c[to]));};
+         return {edge(0, 1), edge(1, 2), edge(2, 3), edge(3, 0)};
       }
 
       //Split into two rects, horizontally, at a specific x value
@@ -1763,13 +1783,11 @@ namespace ReyEngine {
             // Simple rotation around origin
             matrix = MatrixMultiply(MatrixRotate({0, 0, 1}, (float)r.get()), matrix);
          } else {
-            // Rotation around a specific point:
-            // 1. Translate center to origin
-            translate(-centerPoint);
-            // 2. Rotate
-            matrix = MatrixMultiply(MatrixRotate({0, 0, 1}, (float)r.get()), matrix);
-            // 3. Translate back
+            // Rotation around a specific point: move it to the origin, rotate, and move it back. Each of these goes
+            // before what the matrix does already, so they're given last first.
             translate(centerPoint);
+            matrix = MatrixMultiply(MatrixRotate({0, 0, 1}, (float)r.get()), matrix);
+            translate(-centerPoint);
          }
       }
 
@@ -2369,6 +2387,7 @@ namespace ReyEngine {
       struct CameraContext;
       struct Camera3DContext;
       struct FrozenContext;
+      struct ScopeTransform;
    public:
       RenderContext(RenderTarget& renderTarget)
       : _renderTarget(renderTarget)
@@ -2389,6 +2408,8 @@ namespace ReyEngine {
          rlMultMatrixf(MatrixToFloat(_transformStack.back().inverse().matrix));
          _transformStack.pop_back();
       }
+      /// push, and pop as what's returned goes out of scope
+      [[nodiscard]] ScopeTransform scopeTransform(const Transform2D& xform) {return ScopeTransform(*this, xform);}
       bool empty() const {return _transformStack.empty();}
       void recordModal(){_modalXform = rlGetMatrixTransform();}
       const Transform2D& getModalTransform() const {return _modalXform;}
@@ -2420,6 +2441,15 @@ namespace ReyEngine {
          //constructed (suspending) before the body unbinds the target, and destroyed
          //(restoring) after the body has bound it again.
          ScopeScissor::ScopeSuspend _suspend;
+      };
+
+      struct ScopeTransform {
+         ScopeTransform(RenderContext& context, const Transform2D& xform): _context(context) {_context.push(xform);}
+         ~ScopeTransform() {_context.pop();}
+         ScopeTransform(const ScopeTransform&) = delete;
+         ScopeTransform& operator=(const ScopeTransform&) = delete;
+      private:
+         RenderContext& _context;
       };
 
       struct CameraContext {

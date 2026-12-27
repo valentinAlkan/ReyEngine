@@ -311,5 +311,20 @@ int main(){
          CHECK(wrongPixels(target, 0, [](Vector2){return 1000.f;}) == 0);
       }
    }
+   {  // a transform for a scope: what's drawn in it is moved, and what's drawn after isn't
+      RenderTarget target({100, 100});
+      {
+         RenderContext context(target);
+         ClearBackground(Color{0, 0, 0, 255});
+         {
+            auto moved = context.scopeTransform(Transform2D(MatrixTranslate(50, 0, 0)));
+            CHECK(!context.empty());
+            drawRectangle(Rect<float>(0, 0, 20, 100), ColorRGBA(255, 0, 0, 255));
+         }
+         CHECK(context.empty());
+         drawRectangle(Rect<float>(70, 0, 20, 100), ColorRGBA(255, 0, 0, 255));
+      }
+      CHECK(wrongPixels(target, 1, [](Vector2 p){return depthIn({50, 0, 40, 100}, p);}) == 0);
+   }
    return UnitTest::result();
 }
