@@ -317,7 +317,7 @@ CanvasSpace<Pos<R_FLOAT>> Widget::toCanvasSpace(const Pos<float>& p) const {
             break;
          }
       } else {
-         transform *= getLocalTransform();
+         transform *= child->getLocalTransform();
       }
       child = parent;
       optParent = child->getParentWidget();

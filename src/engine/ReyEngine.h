@@ -183,7 +183,7 @@ namespace ReyEngine {
          Vec2 retval = {x, y};
          if (x < clampA.x) retval.x = clampA.x;
          if (x > clampB.x) retval.x = clampB.x;
-         if (y < clampA.x) retval.y = clampA.y;
+         if (y < clampA.y) retval.y = clampA.y;
          if (y > clampB.y) retval.y = clampB.y;
          return retval;
       }
@@ -1018,11 +1018,11 @@ namespace ReyEngine {
       // return a rectangle that would render the same but has positive width and height
       constexpr inline void normalize() {
          if (width < 0) {
-            x += -width;
+            x += width;
             width = -width;
          }
          if (height < 0) {
-            y += -height;
+            y += height;
             height = -height;
          }
       }
@@ -1614,7 +1614,7 @@ namespace ReyEngine {
          return (distanceX * distanceX + distanceY * distanceY) <= (radius * radius);
       }
       inline Circle operator+(const Pos<R_FLOAT>& pos) const {Circle retval(*this); retval.center += pos; return retval;}
-      Rect<R_FLOAT> circumscribe(){return {center.x-radius, center.y-radius, radius, radius};}
+      Rect<R_FLOAT> circumscribe(){return {center.x-radius, center.y-radius, radius*2, radius*2};}
       Pos<R_FLOAT> center;
       R_FLOAT radius;
    };
@@ -1691,7 +1691,7 @@ namespace ReyEngine {
       Transform(){matrix = MatrixIdentity();}
       Transform(const Matrix& m){matrix = m;}
       Transform& operator*=(const Transform& rhs){matrix = MatrixMultiply(matrix, rhs.matrix);return *this;}
-      Transform& operator=(const Matrix& m){matrix = m;}
+      Transform& operator=(const Matrix& m){matrix = m; return *this;}
       Matrix matrix;
 
       // Base implementation

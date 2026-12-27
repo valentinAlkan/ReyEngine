@@ -8,8 +8,8 @@
 namespace ReyEngine::string_tools{
    std::vector<std::string> split(const std::string& s, const std::string& delimString);
    std::vector<std::string> split(const std::string& s, char delimChar);
-   std::vector<std::string> split(const std::string& s); //split all whitespace
-   std::pair<std::string, std::string> splitAt(const std::string& s, int pos);
+   std::vector<std::string> split(const std::string& s); //the words between any whitespace (none in a blank string)
+   std::pair<std::string, std::string> splitAt(const std::string& s, int pos); //before pos, and from it on; negative: so many from the end
    std::string lstrip(const std::string& s, char c); //strips char(s) c from the left
    std::string lstrip(const std::string& s); //strips whitespace from the left
    std::string rstrip(const std::string& s, char c); //strips char(s) c from the right
