@@ -2262,88 +2262,50 @@ namespace ReyEngine {
    void pushRenderScale(float);
    void popRenderScale();
 
-   /// Scoped scissor (clipping) region, in framebuffer coordinates.
+   /// Clips what's drawn to a rectangle, for as long as it's alive.
    ///
-   /// These nest: raylib's EndScissorMode disables the scissor test outright rather than
-   /// restoring whatever region was active before, so a naive scope would un-clip its
-   /// parent on the way out. We keep a stack, intersect each new region with the one
-   /// below it, and re-apply the parent region on pop.
+   /// The rectangle is clipped to as it's drawn: with a transform that turns it, what's cut away follows its turned edges.
+   /// These nest: each clips to where it overlaps the ones around it, and gives those back when it ends (raylib's
+   /// EndScissorMode turns clipping off outright). Regions are in the render target's coordinates.
+   ///
+   /// An upright region is a plain scissor box. A turned one is also drawn into the target's stencil, which is added to a
+   /// target the first time it's needed. Adding it loses what's in the target's depth buffer.
    struct ScopeScissor {
-      inline explicit ScopeScissor(const Rect<R_FLOAT>& r)
-      : area(clipToParent(r))
-      {push();}
-      inline ScopeScissor(const CanvasSpace<Transform2D>& transform2D, const Rect<R_FLOAT>& r)
-      : area(clipToParent(transformedAABB(transform2D, r)))
-      {push();}
-      inline ~ScopeScissor(){pop();}
+      explicit ScopeScissor(const Rect<R_FLOAT>&);
+      ScopeScissor(const CanvasSpace<Transform2D>&, const Rect<R_FLOAT>&);
+      ~ScopeScissor();
       ScopeScissor(const ScopeScissor&) = delete;
       ScopeScissor& operator=(const ScopeScissor&) = delete;
-      inline Rect<R_FLOAT> getRect() const {return area;}
+      /// the upright box about what's clipped to
+      Rect<R_FLOAT> getRect() const {return _bounds;}
 
+   private:
+      // Where rectangles overlap: always convex, whichever way they're turned.
+      struct Region {
+         Rect<R_FLOAT> bounds;
+         std::vector<Vec2<R_FLOAT>> corners; //in order round it; none if it's upright, and so just its bounds
+      };
+   public:
       /// Suspends the entire scissor stack for as long as it is alive: what's drawn meanwhile starts with none, so its
       /// own regions aren't cut to the outer ones.
       /// Scissor regions are in framebuffer coordinates, so an outer region is meaningless
       /// (and silently wrong) while a different render target is bound. Anything that swaps
       /// framebuffers mid-render must hold one of these.
       struct ScopeSuspend {
-         inline ScopeSuspend(){
-            if (!stack().empty()) EndScissorMode();
-            _suspended.swap(stack());
-         }
-         inline ~ScopeSuspend(){
-            stack().swap(_suspended);
-            if (!stack().empty()) applyScissor(stack().back());
-         }
+         ScopeSuspend();
+         ~ScopeSuspend();
          ScopeSuspend(const ScopeSuspend&) = delete;
          ScopeSuspend& operator=(const ScopeSuspend&) = delete;
       private:
-         std::vector<Rect<R_FLOAT>> _suspended;
+         std::vector<Region> _suspended;
       };
    private:
-      //the currently applied regions, innermost last. Already intersected, so back() is what's live.
-      static std::vector<Rect<R_FLOAT>>& stack(){
-         static std::vector<Rect<R_FLOAT>> _stack;
-         return _stack;
-      }
-      static void applyScissor(const Rect<R_FLOAT>& r){
-         //the stack is kept in logical space so regions still intersect correctly; the scissor
-         //box itself is raw framebuffer pixels, so it alone has to follow the supersampling
-         const auto scale = getCurrentRenderScale();
-         BeginScissorMode((int)(r.x * scale), (int)(r.y * scale), (int)(r.width * scale), (int)(r.height * scale));
-      }
-      //a child can only ever shrink the visible region, never grow it back
-      static Rect<R_FLOAT> clipToParent(const Rect<R_FLOAT>& r){
-         return stack().empty() ? r : r.intersection(stack().back());
-      }
-      //scissor regions are axis-aligned, so a rotated/scaled rect becomes its bounding box
-      static Rect<R_FLOAT> transformedAABB(const CanvasSpace<Transform2D>& transform2D, const Rect<R_FLOAT>& r){
-         auto transformedCorners = r.transform(transform2D.get().matrix);
-
-         float minX = transformedCorners[0].x;
-         float maxX = transformedCorners[0].x;
-         float minY = transformedCorners[0].y;
-         float maxY = transformedCorners[0].y;
-
-         for(int i = 1; i < 4; i++) {
-            minX = std::min(minX, transformedCorners[i].x);
-            maxX = std::max(maxX, transformedCorners[i].x);
-            minY = std::min(minY, transformedCorners[i].y);
-            maxY = std::max(maxY, transformedCorners[i].y);
-         }
-
-         return {minX, minY, maxX - minX, maxY - minY};
-      }
-      void push(){
-         stack().push_back(area);
-         applyScissor(area);
-      }
-      void pop(){
-         stack().pop_back();
-         //restore the enclosing region, or turn clipping off entirely if we were outermost
-         if (stack().empty()) EndScissorMode();
-         else applyScissor(stack().back());
-      }
-      Rect<R_FLOAT> area;
+      static std::vector<Region>& stack(); //innermost last, each already cut to those around it: back() is what's live
+      static Region makeRegion(std::vector<Vec2<R_FLOAT>> corners);
+      static Region overlap(const Region&, const Region&);
+      static void apply(); //clip to what's live, or to nothing if there's none
+      void push(Region);
+      Rect<R_FLOAT> _bounds;
    };
 
    //Underlying RenderTexture2D is different from ReyTexture's underlying Texture2D. So these are not interchangeable.
