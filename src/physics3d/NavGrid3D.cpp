@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <queue>
-#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <functional>
 #include "DMath.h"
 
 using namespace ReyEngine::Physics3D;
@@ -16,6 +17,47 @@ namespace {
    constexpr float SAME = 1e-3f;            //hits this close are at one height
    constexpr float SQRT2 = 1.41421356f;
    constexpr std::array<std::array<int, 2>, 8> AROUND{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}};
+
+   using Open = std::pair<float, NavCell>;
+
+   /// The cells a search has reached, by cell: a table with open addressing, never more than half full, emptied by
+   /// counting on (a map's allocation for each cell was most of a long search).
+   class SearchedCells {
+   public:
+      struct Node {float cost = std::numeric_limits<float>::max(); NavCell from = NO_CELL;};
+      void clear() {
+         _used = 0;
+         if (++_search == 0) {
+            std::fill(_slots.begin(), _slots.end(), Slot{});
+            _search = 1;
+         }
+      }
+      /// a cell's (not reached yet: as far as can be). Good till the next is asked for.
+      Node& at(NavCell cell) {
+         if ((_used + 1) * 2 > _slots.size()) grow();
+         Slot& s = find(cell);
+         if (s.search != _search) {
+            s = {cell, _search, {}};
+            _used++;
+         }
+         return s.node;
+      }
+   private:
+      struct Slot {NavCell cell = NO_CELL; uint32_t search = 0; Node node;};
+      Slot& find(NavCell cell) {
+         size_t i = (size_t)(cell * 2654435769u) >> (32 - _bits);
+         while (_slots[i].search == _search && _slots[i].cell != cell) i = (i + 1) & (_slots.size() - 1);
+         return _slots[i];
+      }
+      void grow() {
+         _bits++;
+         const std::vector<Slot> old = std::exchange(_slots, std::vector<Slot>((size_t)1 << _bits));
+         for (const Slot& s : old) if (s.search == _search) find(s.cell) = s;
+      }
+      std::vector<Slot> _slots = std::vector<Slot>(4096);
+      uint32_t _bits = 12, _search = 0;
+      size_t _used = 0;
+   };
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -218,6 +260,11 @@ void NavGrid3D::neighbours(NavCell cell, std::vector<NavCell>& out) const {
 
 /////////////////////////////////////////////////////////////////////////////////////////
 bool NavGrid3D::walkableLine(const V3& from, const V3& to) const {
+   return walkableLine(from, to, [&](NavCell, const V3& feet){return roomAt(feet, LINE_SLACK);});
+}
+
+template <typename Room>
+bool NavGrid3D::walkableLine(const V3& from, const V3& to, const Room& room) const {
    NavCell at = cellAt(from);
    if (at == NO_CELL) return false;
    float y = yOf(at);
@@ -231,7 +278,7 @@ bool NavGrid3D::walkableLine(const V3& from, const V3& to) const {
       const NavCell n = floorNear(x, z, y, _settings.stepHeight);
       if (n == NO_CELL) return false;
       y = yOf(n);
-      if (!roomAt({p.x, y, p.z}, LINE_SLACK)) return false;
+      if (!room(n, {p.x, y, p.z})) return false;
    }
    return true;
 }
@@ -250,46 +297,72 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
       const float dx = std::fabs(p.x - g.x), dz = std::fabs(p.z - g.z);
       return std::max(dx, dz) + (SQRT2 - 1) * std::min(dx, dz);
    };
-   struct Node {float cost; NavCell from;};
-   std::unordered_map<NavCell, Node> seen;
-   using Open = std::pair<float, NavCell>;
-   std::priority_queue<Open, std::vector<Open>, std::greater<>> open; //(ties: the lower cell first, so it's the same every time)
-   seen[start] = {0, NO_CELL};
-   open.push({estimate(start), start});
-   std::vector<NavCell> around;
+   // (each thread's own, kept from one search to the next)
+   thread_local SearchedCells seen;
+   thread_local std::vector<Open> open; //a heap (ties: the lower cell first, so it's the same every time)
+   seen.clear();
+   open.clear();
+   const auto push = [&](float f, NavCell c){
+      open.emplace_back(f, c);
+      std::push_heap(open.begin(), open.end(), std::greater<>());
+   };
+   seen.at(start) = {0, NO_CELL};
+   push(estimate(start), start);
    size_t expanded = 0;
    bool found = false;
    while (!open.empty()) {
-      const auto [f, cell] = open.top();
-      open.pop();
-      const float cost = seen[cell].cost;
+      const auto [f, cell] = open.front();
+      std::pop_heap(open.begin(), open.end(), std::greater<>());
+      open.pop_back();
+      const float cost = seen.at(cell).cost;
       if (f > cost + estimate(cell) + 1e-4f) continue; //(a stale entry: it's been reached more cheaply since)
       if (cell == goal) {found = true; break;}
       if (++expanded > maxCells) break;
-      neighbours(cell, around);
-      const V3 here = floorOf(cell);
-      for (NavCell n : around) {
-         const V3 there = floorOf(n);
-         const float step = (std::fabs(there.x - here.x) > 1e-4f && std::fabs(there.z - here.z) > 1e-4f ? SQRT2 : 1.f) * _settings.cell + std::fabs(there.y - here.y);
-         const float c = cost + step;
-         auto it = seen.find(n);
-         if (it != seen.end() && it->second.cost <= c) continue;
-         seen[n] = {c, cell};
-         open.push({c + estimate(n), n});
+      // (as neighbours() has them, each side's floor looked up once: the four sides come before the corners)
+      const size_t col = cell / MAX_FLOORS;
+      const long x = (long)(col % _nx), z = (long)(col / _nx);
+      const float y = yOf(cell);
+      std::array<bool, 4> side{};
+      for (size_t k = 0; k < AROUND.size(); k++) {
+         const auto [dx, dz] = AROUND[k];
+         const bool corner = k >= 4;
+         if (corner && !(side[dx > 0 ? 0 : 1] && side[dz > 0 ? 2 : 3])) continue;
+         const NavCell n = floorNear(x + dx, z + dz, y, _settings.stepHeight);
+         if (n == NO_CELL) continue;
+         if (!corner) side[k] = true;
+         const float c = cost + ((corner ? SQRT2 : 1.f) * _settings.cell + std::fabs(yOf(n) - y));
+         SearchedCells::Node& node = seen.at(n);
+         if (node.cost <= c) continue;
+         node = {c, cell};
+         push(c + estimate(n), n);
       }
    }
    if (!found) return std::nullopt;
    std::vector<V3> cells;
-   for (NavCell c = goal; c != NO_CELL; c = seen[c].from) cells.push_back(floorOf(c));
+   for (NavCell c = goal; c != NO_CELL; c = seen.at(c).from) cells.push_back(floorOf(c));
    std::reverse(cells.begin(), cells.end());
    cells.front() = cellAt(from) != NO_CELL ? V3(from.x, cells.front().y, from.z) : cells.front();
    cells.back() = cellAt(to) != NO_CELL ? V3(to.x, cells.back().y, to.z) : cells.back();
+   // Its lines cross the same cells again and again, each at other points: a cell with nothing near it, wherever in it a
+   // body stands, has room at them all, so that's looked at once a cell.
+   thread_local SearchedCells rooms; //(from: 1 with nothing near, 0 with something)
+   rooms.clear();
+   const auto room = [&](NavCell cell, const V3& feet){
+      SearchedCells::Node& known = rooms.at(cell);
+      if (known.from == NO_CELL) {
+         const V3 floor = floorOf(cell);
+         const float r = _settings.radius, out = _settings.cell * 0.5f + r + 0.01f;
+         const float low = std::min(_settings.stepHeight, _settings.height - 2 * r) - 0.01f;
+         known.from = _world.anyNear(Aabb{floor + V3(-out, low, -out), floor + V3(out, _settings.height + 0.01f, out)}, _settings.mask) ? 0 : 1;
+      }
+      return known.from == 1 || roomAt(feet, LINE_SLACK);
+   };
    // pulled straight: from each corner, on to the furthest point it can walk straight to
    std::vector<V3> pulled{cells.front()};
    size_t i = 0;
    while (i + 1 < cells.size()) {
       size_t j = i + 1;
-      while (j + 1 < cells.size() && walkableLine(cells[i], cells[j + 1])) j++;
+      while (j + 1 < cells.size() && walkableLine(cells[i], cells[j + 1], room)) j++;
       pulled.push_back(cells[j]);
       i = j;
    }

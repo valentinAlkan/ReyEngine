@@ -74,6 +74,9 @@ namespace ReyEngine::Physics3D {
       /// either's off the grid or there's no way (searching no more than maxCells cells).
       [[nodiscard]] std::optional<std::vector<V3>> path(const V3& from, const V3& to, size_t maxCells = 40000) const;
    private:
+      /// the same, whether there's room at a point of a cell asked of room(cell, feet)
+      template <typename Room>
+      [[nodiscard]] bool walkableLine(const V3& from, const V3& to, const Room& room) const;
       /// what's used working a column out, kept from one to the next
       struct Crossing {float y; int into; bool flat;};
       struct Scratch {

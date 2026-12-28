@@ -102,6 +102,9 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] std::vector<WorldContact> contacts(const Capsule& capsule, uint32_t mask = ALL_LAYERS) const;
       /// whether a capsule overlaps anything
       [[nodiscard]] bool overlaps(const Capsule& capsule, uint32_t mask = ALL_LAYERS) const;
+      /// Whether anything may be in a box: false, and nothing is; true, and a triangle's own box is in it at least (quicker
+      /// than overlaps, for ruling places out).
+      [[nodiscard]] bool anyNear(const Aabb& box, uint32_t mask = ALL_LAYERS) const;
 
       /// the static triangles whose boxes overlap this box (indices, in the world's order), of colliders in the mask
       void trianglesIn(const Aabb& box, std::vector<uint32_t>& out, uint32_t mask = ALL_LAYERS) const;

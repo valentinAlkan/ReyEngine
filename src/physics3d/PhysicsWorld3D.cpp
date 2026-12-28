@@ -393,6 +393,13 @@ std::vector<WorldContact> PhysicsWorld3D::contacts(const Capsule& capsule, uint3
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+bool PhysicsWorld3D::anyNear(const Aabb& box, uint32_t mask) const {
+   rebuildIfNeeded();
+   for (const MovingMesh& mesh : _moving) if ((mesh.layers & mask) && mesh.bounds.overlaps(box)) return true;
+   return _tree.any(box, [&](uint32_t c){return (_colliders[c].layers & mask) && _colliders[c].tree.any(box, [](uint32_t){return true;});});
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool PhysicsWorld3D::overlaps(const Capsule& capsule, uint32_t mask) const {
    // (as contacts would find any, but only whether, so no further than the first)
    rebuildIfNeeded();
