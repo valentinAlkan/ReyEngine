@@ -1,5 +1,6 @@
 // A wheeled vehicle on a rigid body: it settles on its springs, drives, shifts, brakes, turns without rolling over,
-// climbs, rolls over kerbs, holds still on a slope, is rocked back over, and plays out the same every time.
+// climbs, rolls over kerbs, holds still on a slope, is rocked back over, and plays out the same every time. Tracked, it
+// drives straight, turns on the spot and moving, climbs, holds still, and with a track off slews round it.
 #include <cmath>
 #include <numbers>
 #include "Vehicle3D.h"
@@ -53,6 +54,58 @@ namespace {
       [[nodiscard]] const RigidBody3D& body() const {return *bodies.find(vehicle->body());}
       [[nodiscard]] V3 forward() const {return body().rotation * V3(0, 0, -1);}
       [[nodiscard]] V3 up() const {return body().rotation * V3(0, 1, 0);}
+   };
+   /// a tank's: 46 tonnes on seven wheels a side, and one more at each end, up off the ground
+   struct Tracked : Truck {
+      void build(const V3& at, const Mat3& turn = {}){
+         BodyDef def;
+         def.parts.push_back(ConvexHull3D::box({1.1f, 0.3f, 2.6f}, V3(0, 0.8f, 0)).transformed(turn, at));
+         def.parts.push_back(ConvexHull3D::box({1.75f, 0.3f, 3.4f}, V3(0, 1.4f, 0)).transformed(turn, at));
+         def.mass = 46000;
+         def.centreOfMass = at + turn * V3(0, 1.0f, 0);
+         const BodyId body = bodies.add(def);
+         std::vector<WheelDef> wheels;
+         for (int side = -1; side <= 1; side += 2) {
+            for (int i = 0; i < 9; i++) {
+               WheelDef w;
+               const bool end = i == 0 || i == 8;
+               w.radius = 0.34f;
+               w.width = 0.5f;
+               w.travel = end ? 0.05f : 0.35f;
+               const V3 mount = V3(1.42f * (float)side, end ? 0.78f : 0.34f + 0.35f - 0.12f, end ? (i ? 3.05f : -3.05f) : -2.25f + 0.75f * (float)(i - 1)) - V3(0, 1.0f, 0);
+               w.mount = bodies.find(body)->rotation.transposed() * (turn * mount);
+               w.driven = w.handbrake = true;
+               w.spring = end ? 600000.f : 270000.f;
+               w.bump = 22000;
+               w.rebound = 30000;
+               w.brakeTorque = 6000;
+               w.inertia = 50;
+               wheels.push_back(w);
+            }
+         }
+         VehicleTuning t;
+         t.tracked = true;
+         t.torqueCurve = {{800, 3200}, {1300, 4700}, {1800, 4600}, {2600, 3700}};
+         t.idleRpm = 800;
+         t.redlineRpm = 2600;
+         t.stallRpm = 1500;
+         t.converterGain = 1.6f;
+         t.gears = {4.2f, 2.5f, 1.6f, 1.0f};
+         t.reverseGear = 3.4f;
+         t.finalDrive = 4.9f;
+         t.efficiency = 0.75f;
+         t.shiftUpRpm = 2400;
+         t.shiftDownRpm = 1300;
+         t.shiftTime = 0.3f;
+         t.engineBraking = 300;
+         t.rollingResistance = 0.035f;
+         t.dragArea = 5;
+         t.steerRate = 3;
+         t.yawDamping = 4;
+         t.bumpStop = 1500000;
+         vehicle.emplace(body, t, wheels);
+      }
+      [[nodiscard]] float heading() const {return std::atan2(forward().x, -forward().z);}
    };
    void flat(PhysicsWorld3D& world){world.addStaticBox(Aabb({-1500, -1, -1500}, {1500, 0, 1500}));}
 }
@@ -229,5 +282,91 @@ int main(){
       toed.run({0.6f, 0, false}, 6);
       std::printf("toed 0.03 rad: %.2f m to the side in 6 s (straight %.2f); %.1f m on, %.1f m/s, heading %.3f\n", toed.body().position.x, straight.body().position.x, -toed.body().position.z, toed.vehicle->speed(), std::atan2(toed.forward().x, -toed.forward().z));
       CHECK(toed.body().position.x > straight.body().position.x + 5);
-   }   return UnitTest::result();
+   }
+   {  // tracked: it settles level and sleeps; off at full throttle, straight, to 32 km/h in a few seconds and on past 55;
+      // it stops in a tank's length or three
+      Tracked t;
+      flat(t.world);
+      t.build({0, 0.1f, 0});
+      t.run({}, 4);
+      std::printf("tank at rest: %.3f m up, %zu wheels touching, asleep %d\n", t.body().position.y, t.vehicle->wheelsTouching(), t.body().asleep);
+      CHECK(t.vehicle->wheelsTouching() == 14 && t.up().y > 0.9999f && t.body().asleep);
+      CHECK(near(t.body().position.y, 1.0f, 0.05f));
+      float quick = 0;
+      for (int i = 0; i < 25 * 120; i++) {
+         t.run({1, 0, false}, STEP);
+         if (quick == 0 && t.vehicle->speed() >= 32 / 3.6f) quick = (float)i * STEP;
+      }
+      const float fast = t.vehicle->speed(), from = t.body().position.z;
+      CHECK(std::fabs(t.body().position.x) < 0.5f && std::fabs(t.heading()) < 0.01f);
+      t.run({-1, 0, false}, 3.5f);
+      std::printf("tank: 32 km/h in %.1f s, %.1f km/h at 25 s; stopped from it in %.1f m, going %.2f m/s\n", quick, fast * 3.6f, from - t.body().position.z, t.vehicle->speed());
+      CHECK(quick > 2 && quick < 9);
+      CHECK(fast > 55 / 3.6f && fast < 80 / 3.6f);
+      CHECK(from - t.body().position.z < 40);
+   }
+   {  // on the spot: it turns about its middle at about the rate asked for, right and left, and stops turning when let go
+      Tracked t;
+      flat(t.world);
+      t.build({0, 0, 0});
+      t.run({}, 1);
+      t.run({0, 1, false}, 1);
+      const float a = t.heading();
+      t.run({0, 1, false}, 1);
+      const float rate = t.heading() - a;
+      std::printf("tank on the spot: %.2f rad/s, moved %.2f m\n", rate, std::hypot(t.body().position.x, t.body().position.z));
+      CHECK(rate > 0.55f && rate < 0.95f);
+      CHECK(std::hypot(t.body().position.x, t.body().position.z) < 0.5f);
+      t.run({}, 1);
+      const float b = t.heading();
+      t.run({}, 1);
+      CHECK(std::fabs(t.heading() - b) < 0.01f);
+      t.run({0, -1, false}, 2);
+      CHECK(t.heading() < b - 0.8f);
+   }
+   {  // turning as it goes: right, keeping most of its speed, without tipping
+      Tracked t;
+      flat(t.world);
+      t.build({0, 0, 0});
+      t.run({1, 0, false}, 6);
+      const float before = t.vehicle->speed(), was = t.heading();
+      t.run({1, 1, false}, 2);
+      std::printf("tank turning at %.1f m/s: %.2f rad in 2 s, then %.1f m/s, up %.3f\n", before, t.heading() - was, t.vehicle->speed(), t.up().y);
+      CHECK(t.heading() - was > 0.4f && t.up().y > 0.97f && t.vehicle->speed() > before * 0.5f);
+   }
+   {  // up onto a block 70 cm high (its front wheels are higher off the ground than a truck's bumper), and it holds
+      // still on a 45% slope
+      Tracked t;
+      flat(t.world);
+      t.world.addStaticBox(Aabb({-6, 0, -30}, {6, 0.7f, -12}));
+      t.build({0, 0, 0});
+      t.run({0.5f, 0, false}, 8);
+      std::printf("tank up a 70 cm step: at z %.1f, y %.2f\n", t.body().position.z, t.body().position.y);
+      CHECK(t.body().position.z < -13);
+      Tracked s;
+      const float a = std::atan(0.45f);
+      const V3 n(0, std::cos(a), std::sin(a)), along(0, std::sin(a), -std::cos(a)), x(1, 0, 0);
+      const V3 c = along * 40;
+      s.world.addStaticMesh({{x * -20 - c, x * 20 - c, x * 20 + c}, {x * -20 - c, x * 20 + c, x * -20 + c}});
+      s.build(n * 0.05f, Mat3::columns(x, n, along * -1.f));
+      s.run({}, 3);
+      const V3 held = s.body().position;
+      s.run({}, 2);
+      std::printf("tank held on 45%%: slid %.3f m; ", (s.body().position - held).magnitude());
+      CHECK((s.body().position - held).magnitude() < 0.05f);
+      s.run({1, 0, false}, 4);
+      std::printf("climbed to y %.1f from %.1f\n", s.body().position.y, held.y);
+      CHECK(s.body().position.y > held.y + 2);
+   }
+   {  // a track off: driven, the other slews it round to that side, and steering does nothing for it
+      Tracked t;
+      flat(t.world);
+      t.build({0, 0, 0});
+      t.vehicle->setTrackBroken(0, true);
+      CHECK(t.vehicle->trackBroken(0) && !t.vehicle->trackBroken(1));
+      t.run({1, 0, false}, 4);
+      std::printf("tank with its left track off: %.2f rad\n", t.heading());
+      CHECK(t.heading() < -0.12f);
+   }
+   return UnitTest::result();
 }

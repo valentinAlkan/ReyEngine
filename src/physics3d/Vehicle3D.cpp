@@ -113,14 +113,18 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
          drive = -c.throttle;
          if (_gear > 0) _gear = -1;
       }
-   } else if (speed < 0.5f) {
+   } else if (speed < 0.5f && !(t.tracked && c.steer != 0)) { //(tracked, it turns on the spot)
       brake = 1;
    }
    _throttle = drive;
    _brake = brake;
 
-   // steering: less lock the faster it goes, turned into a slide by itself, and back towards straight
-   {
+   // steering: less lock the faster it goes, turned into a slide by itself, and back towards straight (tracked: how hard
+   // it's steered, -1 to 1)
+   if (t.tracked) {
+      const float rate = t.steerRate * dt;
+      _steer += std::clamp(c.steer - _steer, -rate, rate);
+   } else {
       float target = c.steer * t.maxSteer / (1 + speed / std::max(t.steerHalfSpeed, 0.1f));
       if (_speed > 3) target += t.counterSteer * DMath::atan2(b->velocity.dot(right), _speed);
       target = std::clamp(target, -t.maxSteer, t.maxSteer);
@@ -135,6 +139,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    int driven = 0;
    for (size_t i = 0; i < _defs.size(); i++) {
       if (!_defs[i].driven) continue;
+      if (t.tracked && _trackBroken[_defs[i].mount.dot(t.forward.cross(t.up)) < 0 ? 0 : 1]) continue; //(its track off: the other has all of it)
       drivenSpin += _wheels[i].spin;
       drivenRadius += _defs[i].radius;
       driven++;
@@ -160,7 +165,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       }
    }
    const float wheelRpm = drivenSpin * ratioOf(_gear) * 60 / TAU;
-   const float freeRpm = t.idleRpm + drive * (t.stallRpm - t.idleRpm);
+   const float freeRpm = t.idleRpm + (t.tracked ? std::max(drive, 0.7f * std::fabs(_steer)) : drive) * (t.stallRpm - t.idleRpm);
    _rpm = std::clamp(std::max(wheelRpm, freeRpm), t.idleRpm, t.redlineRpm + 200);
    float engineTorque = 0;
    if (_shifting <= 0) {
@@ -180,13 +185,41 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    }
    const float wheelTorque = driven > 0 ? engineTorque * ratioOf(_gear) * t.efficiency / (float)driven : 0;
 
+   // What turns: each wheel by itself; tracked, each side's wheels as one (its track). Tracked, steering is one track
+   // driven faster and the other slower, towards the turn asked for (more if it's turning less than that), as hard as
+   // trackTorque; asked for none, it's held straight.
+   struct Turning {float spin = 0, inertia = 0, stop = 0;}; //(stop: spin the brake can still take off it this step)
+   std::vector<Turning> turnings(t.tracked ? 2 : _defs.size());
+   std::vector<size_t> turns(_defs.size());
+   const V3 rightLocal = t.forward.cross(t.up);
+   float halfTrack = 0;
+   for (size_t i = 0; i < _defs.size(); i++) {
+      const float x = _defs[i].mount.dot(rightLocal);
+      turns[i] = t.tracked ? (x < 0 ? 0 : 1) : i;
+      halfTrack = std::max(halfTrack, std::fabs(x));
+      turnings[turns[i]].inertia += _defs[i].inertia;
+      turnings[turns[i]].spin = _wheels[i].spin;
+   }
+   const float trackYaw = t.tracked ? _steer * t.trackTurn / (1 + speed / std::max(t.trackTurnHalfSpeed, 0.1f)) : 0; //(clockwise from above)
+   if (t.tracked && drivenRadius > 0 && !(brake > 0 && c.steer == 0 && speed < 0.5f)) {
+      const float turning = -b->angularVelocity.dot(up);
+      const float apart = (trackYaw + (trackYaw - turning)) * halfTrack / drivenRadius; //(each track so much off their middle)
+      const float now = (turnings[0].spin - turnings[1].spin) / 2;
+      const float most = t.trackTorque * std::min(1.f, _power) * dt;
+      for (size_t side = 0; side < 2; side++) {
+         Turning& track = turnings[side];
+         if (track.inertia <= 0 || _trackBroken[0] || _trackBroken[1]) continue;
+         const float change = std::clamp((apart - now) * track.inertia, -most, most) / track.inertia;
+         track.spin += side == 0 ? change : -change;
+      }
+   }
+
    // each wheel's spring: how high the round wheel sits over what its rays meet
    struct Touch {
       size_t wheel;
       V3 at, along, across;  //where its grip pushes; along and across the tread, on the ground
       float limitAlong, limitAcross, massAlong, massAcross;
       float pushedAlong = 0, pushedAcross = 0;
-      float brakeLeft = 0;   //spin (radians a second) the brake can still take off the wheel this step
    };
    std::vector<Touch> touches;
    std::vector<V3> grounds(_defs.size());
@@ -247,16 +280,20 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       // the wheel's spin: driven, braked (the handbrake locks it), and slowed by its tyre rolling. With ABS, the brake
       // takes off no more spin than the tyre's grip can give back in a step (most of it: some left to steer by), so it
       // never locks.
-      w.spin += (d.driven ? wheelTorque : 0) * dt / d.inertia;
-      const bool locked = c.handbrake && d.handbrake;
+      Turning& turning = turnings[turns[i]];
+      const float inertia = turning.inertia;
+      const bool linked = !(t.tracked && _trackBroken[turns[i]]); //(its track off, nothing drives or brakes it)
+      turning.spin += (d.driven && linked ? wheelTorque : 0) * dt / inertia;
+      const bool locked = c.handbrake && d.handbrake && linked;
       if (w.touching) w.load = std::min(w.load, b->mass * 9.81f * 8); //(no wild loads off a hard landing)
-      float braked = brake * d.brakeTorque * dt / d.inertia;
-      if (t.abs > 0 && w.touching && !locked) braked = std::min(braked, (1 - t.abs) * t.grip * _gripScale[i] * w.load * dt * d.radius / d.inertia);
+      float braked = linked ? brake * d.brakeTorque * dt / inertia : 0;
+      if (t.abs > 0 && w.touching && !locked) braked = std::min(braked, (1 - t.abs) * t.grip * _gripScale[i] * w.load * dt * d.radius / inertia);
       // (what's left of the brake, after slowing the wheel, holds it against the tyre's pull, in the passes below)
-      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * _dragScale[i] * w.load * d.radius) * dt / d.inertia;
-      const float slowed = std::min(stop, std::fabs(w.spin));
-      w.spin -= std::copysign(slowed, w.spin);
+      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * _dragScale[i] * w.load * d.radius) * dt / inertia;
+      const float slowed = std::min(stop, std::fabs(turning.spin));
+      turning.spin -= std::copysign(slowed, turning.spin);
       stop -= slowed;
+      if (w.touching) turning.stop += stop;
       if (!w.touching) continue;
       bodies.applyImpulse(_body, up * (w.load * dt), grounds[i], false);
       const V3 n = w.normal;
@@ -279,8 +316,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       else if (w.slip > t.peakSlip) curve = 1 + (t.slideGrip - 1) * (w.slip - t.peakSlip) / std::max(t.slideSlip - t.peakSlip, 1e-3f);
       const float most = t.grip * w.load * dt * _gripScale[i];
       touch.limitAlong = most;
-      touch.limitAcross = most * curve * (locked ? t.handbrakeGrip : 1);
-      touch.brakeLeft = stop;
+      touch.limitAcross = most * curve * (locked ? t.handbrakeGrip : 1) * (t.tracked ? t.trackSideGrip : 1);
       if (most > 0) touches.push_back(touch);
    }
    // the tyres' grip: each wheel's push, along (its spin against the ground) and across (what it'd take to stop it
@@ -288,11 +324,17 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    for (int pass = 0; pass < TYRE_PASSES; pass++) {
       for (Touch& touch : touches) {
          const WheelDef& d = _defs[touch.wheel];
-         WheelState& w = _wheels[touch.wheel];
+         Turning& w = turnings[turns[touch.wheel]];
          const V3 v = b->velocityAt(touch.at);
          const float vAlong = v.dot(touch.along);
          float across = touch.pushedAcross - v.dot(touch.across) * touch.massAcross;
          const auto within = [&](float& along, float& side){
+            if (t.tracked) {
+               // (a track's cleats bite along it whatever it's scrubbed across, so it still turns a heavy tank)
+               along = std::clamp(along, -touch.limitAlong, touch.limitAlong);
+               side = std::clamp(side, -touch.limitAcross, touch.limitAcross);
+               return;
+            }
             const float a = along / touch.limitAlong, s = touch.limitAcross > 0 ? side / touch.limitAcross : (side != 0 ? 1e9f : 0);
             if (const float over = a * a + s * s; over > 1) {
                const float k = 1 / std::sqrt(over);
@@ -301,13 +343,13 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
             }
          };
          // held still by its brake: the tyre's pull goes into the brake (as long as it can take it), not the wheel
-         if (w.spin == 0 && touch.brakeLeft > 0) {
+         if (w.spin == 0 && w.stop > 0) {
             float along = touch.pushedAlong - vAlong * touch.massAlong;
             float side = across;
             within(along, side);
-            const float react = std::fabs(along - touch.pushedAlong) * d.radius / d.inertia;
-            if (react <= touch.brakeLeft) {
-               touch.brakeLeft -= react;
+            const float react = std::fabs(along - touch.pushedAlong) * d.radius / w.inertia;
+            if (react <= w.stop) {
+               w.stop -= react;
                bodies.applyImpulse(_body, touch.along * (along - touch.pushedAlong) + touch.across * (side - touch.pushedAcross), touch.at, false);
                touch.pushedAlong = along;
                touch.pushedAcross = side;
@@ -315,18 +357,19 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
             }
          }
          // turning: its spin against the ground, the push shared between the wheel and the body
-         float along = touch.pushedAlong + (w.spin * d.radius - vAlong) / (1 / touch.massAlong + d.radius * d.radius / d.inertia);
+         float along = touch.pushedAlong + (w.spin * d.radius - vAlong) / (1 / touch.massAlong + d.radius * d.radius / w.inertia);
          within(along, across);
          const float giveAlong = along - touch.pushedAlong, giveAcross = across - touch.pushedAcross;
          touch.pushedAlong = along;
          touch.pushedAcross = across;
          bodies.applyImpulse(_body, touch.along * giveAlong + touch.across * giveAcross, touch.at, false);
-         w.spin -= giveAlong * d.radius / d.inertia;
-         const float held = std::min(touch.brakeLeft, std::fabs(w.spin));
+         w.spin -= giveAlong * d.radius / w.inertia;
+         const float held = std::min(w.stop, std::fabs(w.spin));
          w.spin -= std::copysign(held, w.spin);
-         touch.brakeLeft -= held;
+         w.stop -= held;
       }
    }
+   for (size_t i = 0; i < _defs.size(); i++) _wheels[i].spin = turnings[turns[i]].spin;
    for (const Touch& touch : touches) {
       WheelState& w = _wheels[touch.wheel];
       const V3 v = b->velocityAt(touch.at);
@@ -345,7 +388,9 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
    }
 
    const size_t touching = wheelsTouching();
-   if (touching >= 2 && speed > 2) {
+   if (touching >= 2 && _trackBroken[0] != _trackBroken[1]) {
+      //(a track off: whatever way the other slews it, it goes)
+   } else if (touching >= 2 && speed > 2) {
       // turning faster than its wheels steer it (a slide, a spin): that much more is damped
       // (its wheels knocked out of line steer it too: the front's toe as steering, the back's against it)
       float front = 0, back = 0, frontToe = 0, backToe = 0;
@@ -357,7 +402,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       const float wheelbase = fronts && backs ? std::max(std::fabs(front / (float)fronts - back / (float)backs), 1.f) : 3.f;
       const float steer = _steer + (fronts ? frontToe / (float)fronts : 0.f) - (backs ? backToe / (float)backs : 0.f);
       const float yaw = b->angularVelocity.dot(up);
-      const float steered = -_speed * DMath::sin(steer) / DMath::cos(steer) / wheelbase; //(steering right turns it clockwise, seen from above)
+      const float steered = t.tracked ? -trackYaw : -_speed * DMath::sin(steer) / DMath::cos(steer) / wheelbase; //(steering right turns it clockwise, seen from above)
       const float excess = yaw - steered;
       if (excess * yaw > 0) turnBy(bodies, _body, *b, spinChange(*b, up, -excess * std::min(1.f, t.yawDamping * dt)));
    } else if (touching == 0) {

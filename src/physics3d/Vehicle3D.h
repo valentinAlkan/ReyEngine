@@ -12,6 +12,9 @@
 // slide, the yaw damped when the body turns faster than its wheels steer it, ABS, a little control in the air, rocking it
 // back over when it's stopped on its side or roof, and (the game's choice) a low centre of mass and more roll inertia.
 //
+// Tracked (VehicleTuning::tracked), a side's wheels turn as one, its track: it steers by driving one track faster than the
+// other (on the spot, one forward and one back), scrubbing its tracks round.
+//
 // Each wheel meets the ground by a fan of rays across its tread, each finding how high the round wheel would sit over
 // what it meets, so it rolls up a kerb or a block's edge rather than dropping off it or jolting.
 namespace ReyEngine::Physics3D {
@@ -79,6 +82,12 @@ namespace ReyEngine::Physics3D {
       float yawDamping = 3;      //how hard a body turning faster than its wheels steer it is slowed (per second)
       float airControl = 1.2f;   //radians a second, each second, steering and throttle turn it in the air
       float rightingRate = 20;   //and stopped on its side or roof, steering rocks it (radians a second, each second)
+      // tracks (its wheels all alike: as big, driven and braked): those left of its middle one track, those right the other
+      bool tracked = false;
+      float trackTurn = 0.8f;    //radians a second it turns at full steering, on the spot
+      float trackTurnHalfSpeed = 9; //m/s at which that's halved
+      float trackTorque = 90000; //newton metres at most speeding one track up, and slowing the other, to steer
+      float trackSideGrip = 0.45f; //of its grip, across a track (what turning scrubs it against)
    };
 
    /// what the driver does
@@ -140,6 +149,9 @@ namespace ReyEngine::Physics3D {
       /// how far a wheel's knocked out of line (radians, to the right, as steering is): turned so always, steering or not
       /// (a bent suspension arm, a crash), so it scrubs and pulls
       void setWheelToe(size_t wheel, float radians){if (wheel < _toe.size()) _toe[wheel] = radians;}
+      /// a track off (tracked): that side's wheels roll free, not driven, braked or steered with (left: 0, right: 1)
+      void setTrackBroken(size_t side, bool broken){if (side < 2) _trackBroken[side] = broken;}
+      [[nodiscard]] bool trackBroken(size_t side) const {return side < 2 && _trackBroken[side];}
       [[nodiscard]] float wheelToe(size_t wheel) const {return wheel < _toe.size() ? _toe[wheel] : 0.f;}
    private:
       BodyId _body;
@@ -150,6 +162,7 @@ namespace ReyEngine::Physics3D {
       std::vector<float> _gripScale, _dragScale, _toe;
       float _rpm = 0, _steer = 0, _speed = 0, _throttle = 0, _brake = 0, _shifting = 0, _power = 1;
       int _gear = 1;
+      bool _trackBroken[2] = {false, false};
       [[nodiscard]] float torqueAt(float rpm) const;
    };
 }
