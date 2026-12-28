@@ -88,6 +88,7 @@ namespace ReyEngine::Physics3D {
       float trackTurnHalfSpeed = 9; //m/s at which that's halved
       float trackTorque = 90000; //newton metres at most speeding one track up, and slowing the other, to steer
       float trackSideGrip = 0.45f; //of its grip, across a track (what turning scrubs it against)
+      float bareWheelDrag = 5;      //its track off, a side's wheels dig in: how many times the drag they roll with on it
    };
 
    /// what the driver does

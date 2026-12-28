@@ -289,7 +289,7 @@ void Vehicle3D::step(RigidBodies3D& bodies, const PhysicsWorld3D& world, const V
       float braked = linked ? brake * d.brakeTorque * dt / inertia : 0;
       if (t.abs > 0 && w.touching && !locked) braked = std::min(braked, (1 - t.abs) * t.grip * _gripScale[i] * w.load * dt * d.radius / inertia);
       // (what's left of the brake, after slowing the wheel, holds it against the tyre's pull, in the passes below)
-      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * _dragScale[i] * w.load * d.radius) * dt / inertia;
+      float stop = braked + ((locked ? d.brakeTorque * 4 : 0) + t.rollingResistance * (linked ? 1.f : t.bareWheelDrag) * _dragScale[i] * w.load * d.radius) * dt / inertia;
       const float slowed = std::min(stop, std::fabs(turning.spin));
       turning.spin -= std::copysign(slowed, turning.spin);
       stop -= slowed;

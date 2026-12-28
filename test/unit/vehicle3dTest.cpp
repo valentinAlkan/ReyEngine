@@ -364,9 +364,9 @@ int main(){
       t.build({0, 0, 0});
       t.vehicle->setTrackBroken(0, true);
       CHECK(t.vehicle->trackBroken(0) && !t.vehicle->trackBroken(1));
-      t.run({1, 0, false}, 4);
+      t.run({1, 0, false}, 2);
       std::printf("tank with its left track off: %.2f rad\n", t.heading());
-      CHECK(t.heading() < -0.12f);
+      CHECK(t.heading() < -0.5f);
    }
    return UnitTest::result();
 }
