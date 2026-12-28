@@ -885,5 +885,10 @@ int main(){
       CHECK(near(after.bounds.hi.z, before.position.z + 2, 1e-4f));
       CHECK(after.mass == before.mass && after.invInertia.r0.x == before.invInertia.r0.x);
       CHECK(!bodies.reshape(id, {}));
+      // a part of it moved on it
+      CHECK(bodies.reshape(id, {ConvexHull3D::box({1, 0.5f, 1.5f}), ConvexHull3D::box({0.1f, 0.1f, 1}, {0, 0.8f, -2})}));
+      CHECK(bodies.movePart(id, 1, ConvexHull3D::box({1, 0.1f, 0.1f}, {2, 0.8f, 0})));
+      CHECK(near(bodies.find(id)->bounds.hi.x, before.position.x + 3, 1e-4f) && near(bodies.find(id)->bounds.lo.z, before.position.z - 1.5f, 1e-4f));
+      CHECK(bodies.find(id)->mass == before.mass && !bodies.movePart(id, 2, ConvexHull3D::box({1, 1, 1})));
    }   return UnitTest::result();
 }

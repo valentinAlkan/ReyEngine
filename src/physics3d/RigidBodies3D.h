@@ -186,6 +186,10 @@ namespace ReyEngine::Physics3D {
       /// as RigidBody3D::parts are). Its mass, centre of mass and inertia are kept; where it touched is forgotten, and it
       /// wakes. False if there's no such body, or no parts.
       bool reshape(BodyId id, std::vector<ConvexHull3D> parts);
+      /// One of a body's parts put elsewhere on it (a tank's turret turned), as reshape has them: what it touches is kept,
+      /// and it wakes if it's asleep. The bodies don't feel it move, only where it is: turn it a little at a time. False
+      /// if there's no such body or part.
+      bool movePart(BodyId id, size_t part, ConvexHull3D to);
       /// every body in or touching a box: as when the static world's changed there
       void wake(const Aabb& region);
 
