@@ -22,6 +22,7 @@ ColliderId PhysicsWorld3D::add(std::vector<Triangle> triangles, uint32_t layers,
    _activeEdges.resize(_triangles.size(), 7);
    findActiveEdges(_colliders.back());
    _dirty = true;
+   _scans = 0;
    _revision++;
    return id;
 }
@@ -88,6 +89,7 @@ void PhysicsWorld3D::changeStaticMeshes(std::vector<MeshChange> changes, uint32_
       _owners.erase(_owners.begin() + to, _owners.end());
       _activeEdges.erase(_activeEdges.begin() + to, _activeEdges.end());
       _dirty = true;
+      _scans = 0;
       _revision++;
    }
    for (MeshChange& c : changes) c.id = c.triangles.empty() ? NO_COLLIDER : add(std::move(c.triangles), layers, tag, c.id);
@@ -188,6 +190,7 @@ bool PhysicsWorld3D::remove(ColliderId id) {
    for (size_t i = removedIndex; i < _colliders.size(); i++) _colliders[i].firstTriangle -= count;
    for (auto& owner : _owners) if (owner.collider > removedIndex) owner.collider--;
    _dirty = true;
+   _scans = 0;
    _revision++;
    return true;
 }
@@ -291,10 +294,9 @@ void PhysicsWorld3D::trianglesIn(const Aabb& box, std::vector<uint32_t>& out, ui
 
 /////////////////////////////////////////////////////////////////////////////////////////
 std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direction, float maxDistance, uint32_t mask) const {
-   rebuildIfNeeded();
    uint32_t hitTriangle = 0;
    std::optional<float> best;
-   auto nearest = _tree.raycast(origin, direction, maxDistance, [&](uint32_t c, float reach) -> std::optional<float> {
+   const auto inCollider = [&](uint32_t c, float reach) -> std::optional<float> {
       const Collider& collider = _colliders[c];
       if (!(collider.layers & mask)) return {};
       return collider.tree.raycast(origin, direction, reach, [&](uint32_t local, float maxT) -> std::optional<float> {
@@ -307,7 +309,23 @@ std::optional<RayHit> PhysicsWorld3D::raycast(const V3& origin, const V3& direct
          }
          return t;
       });
-   });
+   };
+   std::optional<float> nearest;
+   if (_dirty && _scans < SCANS_BEFORE_REBUILD) {
+      // each collider's box, as the tree's leaves have them (see SCANS_BEFORE_REBUILD)
+      _scans++;
+      float reach = maxDistance;
+      for (uint32_t c = 0; c < (uint32_t)_colliders.size(); c++) {
+         if (!_colliders[c].bounds.rayRange(origin, direction, reach)) continue;
+         if (auto t = inCollider(c, reach); t && *t <= reach) {
+            reach = *t;
+            nearest = t;
+         }
+      }
+   } else {
+      rebuildIfNeeded();
+      nearest = _tree.raycast(origin, direction, maxDistance, inCollider);
+   }
    std::optional<RayHit> hit;
    if (nearest) {
       const Triangle& t = _triangles[hitTriangle];

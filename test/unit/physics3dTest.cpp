@@ -23,6 +23,45 @@ namespace {
 }
 
 int main(){
+   {  // a raycast just after a change (looking at every collider's box, not the tree of them: see SCANS_BEFORE_REBUILD)
+      // meets the same as one after the tree's made again: the nearest, ties to the lower triangle
+      auto boxAt = [](const V3& c, float s){return boxTriangles(c - V3(s, s, s), c + V3(s, s, s));};
+      PhysicsWorld3D scanned, rebuilt;
+      std::mt19937 place(11);
+      std::uniform_real_distribution<float> at(-6, 6);
+      std::vector<ColliderId> ids;
+      for (int i = 0; i < 300; i++) {
+         // on a grid half the time, so faces of neighbours lie in one plane (ties)
+         const V3 c = i % 2 ? V3(std::round(at(place)), std::round(at(place)), std::round(at(place))) : V3(at(place), at(place), at(place));
+         const auto box = boxAt(c, 0.5f);
+         const std::vector<Triangle> triangles(box.begin(), box.end());
+         ids.push_back(scanned.addStaticMesh(triangles, i % 5 ? 1u : 2u, (uint64_t)i));
+         rebuilt.addStaticMesh(triangles, i % 5 ? 1u : 2u, (uint64_t)i);
+      }
+      bool same = true;
+      int hits = 0;
+      for (int k = 0; k < 400; k++) {
+         if (k % 3 == 0) { //(changed: a collider moved, in both)
+            const size_t which = (size_t)k % ids.size();
+            const auto box = boxAt(V3(at(place), at(place), at(place)), 0.4f);
+            const std::vector<Triangle> triangles(box.begin(), box.end());
+            CHECK(scanned.replaceStaticMesh(ids[which], triangles));
+            CHECK(rebuilt.replaceStaticMesh(ids[which], triangles));
+            (void)rebuilt.bounds(); //(its tree made again)
+         }
+         const V3 from(at(place) * 2, at(place) * 2, at(place) * 2);
+         const V3 way = (V3(at(place), at(place), at(place)) - from).normalize().value_or(V3(0, -1, 0));
+         const uint32_t mask = k % 4 ? ALL_LAYERS : 1u;
+         const auto a = scanned.raycast(from, way, 30, mask), b = rebuilt.raycast(from, way, 30, mask);
+         same = same && a.has_value() == b.has_value();
+         if (a && b) {
+            hits++;
+            same = same && a->distance == b->distance && a->triangle == b->triangle && a->collider == b->collider && a->tag == b->tag && a->point == b->point;
+         }
+      }
+      CHECK(same);
+      CHECK(hits > 200);
+   }
    {  // colliders added, replaced and taken out: the world answers as one made afresh of the same, in the same order
       // (each collider's own tree, under a tree of them: only that's made again as one changes)
       auto boxAt = [](float x, float y, float z, float s){return Aabb{{x - s, y - s, z - s}, {x + s, y + s, z + s}};};

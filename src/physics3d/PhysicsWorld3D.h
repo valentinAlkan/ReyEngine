@@ -167,6 +167,11 @@ namespace ReyEngine::Physics3D {
       mutable Bvh3D _tree;   //of the static colliders (items: their indices in _colliders)
       std::vector<uint8_t> _activeEdges;
       mutable bool _dirty = false; //the tree of colliders is to be made again
+      /// Raycasts while the tree's to be made again look at each collider's box instead, a few times (a blast looks for
+      /// shelter between carves: a rebuild each, a few thousand colliders on a shot-up island, was most of its step). The
+      /// nearest hit is the same either way (ties go to the lower triangle, whichever is visited first).
+      static constexpr int SCANS_BEFORE_REBUILD = 4;
+      mutable int _scans = 0; //raycasts that have looked at every collider since the tree was last made or changed
       uint64_t _revision = 0;
    };
 }
