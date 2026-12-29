@@ -90,6 +90,7 @@ namespace ReyEngine {
       [[nodiscard]] Transform3D getTransform() const {return _stack.empty() ? Transform3D() : _stack.back();}
       /// draw a mesh in the current local space
       void drawMesh(const ReyMesh& mesh, const ReyMaterial& material) const {
+         if (_depthOnly && !material.getShader() && mesh.getMesh().vaoId) {drawDepthOnly(mesh, material); return;}
          PolygonOffsetScope offset(material, _reversedZ);
          DrawMesh(mesh.getMesh(), resolve(material.getMaterial(), material.getShader() != nullptr), getTransform().matrix);
       }
@@ -190,6 +191,12 @@ namespace ReyEngine {
       /// whether this pass uses Reversed-Z [0, 1] clip depth (near = 1, far = 0)
       [[nodiscard]] bool isReversedZ() const {return _reversedZ;}
       void setReversedZ(bool reversedZ){_reversedZ = reversedZ;}
+      /// A depth pass (Canvas3D's shadow maps and occlusion depth): meshes without a shader of their own are drawn with
+      /// the default shader, bound once and left bound, only their matrices set, not through raylib's DrawMesh, which
+      /// sets up the whole material and unbinds the shader each draw (on NVIDIA's driver several microseconds a draw,
+      /// thousands a frame). The default shader may only read the matrices and vertex positions. endDepthOnly() unbinds it.
+      void setDepthOnly(bool depthOnly){_depthOnly = depthOnly;}
+      static void endDepthOnly();
       /// the nodes drawn, and those left out as the camera couldn't see them (Canvas3D counts them)
       struct Counts {unsigned drawn = 0, culled = 0;};
       Counts counts;
@@ -204,6 +211,8 @@ namespace ReyEngine {
          bool _wasEnabled = false;
          float _prevFactor = 0, _prevUnits = 0;
       };
+      void drawDepthOnly(const ReyMesh& mesh, const ReyMaterial& material) const;
+      bool _depthOnly = false;
       [[nodiscard]] Material resolve(Material material, bool hasOwnShader) const {
          if (!hasOwnShader && _defaultShader) material.shader = _defaultShader->getShader();
          return material;

@@ -563,8 +563,14 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          RenderContext3D depth(maps.rigid, maps.skinned);
          depth.setReversedZ(zeroToOne);
          depth.setFrustum(Frustum3D::fromCamera(modelView, proj, zeroToOne));
+         // (drawn depth only: the rigid shader's view and projection set once, as DrawMesh would set them each draw)
+         const Shader& rigid = maps.rigid->getShader();
+         SetShaderValueMatrix(rigid, rigid.locs[SHADER_LOC_MATRIX_VIEW], modelView);
+         SetShaderValueMatrix(rigid, rigid.locs[SHADER_LOC_MATRIX_PROJECTION], proj);
+         depth.setDepthOnly(true);
          for (auto& child : scene.getChildren())
             if (auto drawable = child->as<Internal::Drawable3D>()) renderDepth(depth, drawable.value());
+         RenderContext3D::endDepthOnly();
          rlDrawRenderBatchActive();
       };
       // Bias by projected triangle slope for the 3x3 filter, especially at grazing sun angles.
@@ -990,6 +996,28 @@ Handled Canvas3D::_processBackgroundInput(const InputEvent& event) {
    }
    _mousePick = nullptr;
    return handled;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::drawDepthOnly(const ReyMesh& reyMesh, const ReyMaterial& material) const {
+   if (!_defaultShader) return;
+   PolygonOffsetScope offset(material, _reversedZ);
+   const Mesh& mesh = reyMesh.getMesh();
+   const Shader& shader = _defaultShader->getShader();
+   rlEnableShader(shader.id); //(raylib's DrawMesh, of a skinned mesh or one with its own shader, unbinds it)
+   // the matrices as DrawMesh works them out, so the depth is the same to the bit
+   const Matrix model = MatrixMultiply(getTransform().matrix, rlGetMatrixTransform());
+   if (shader.locs[SHADER_LOC_MATRIX_MODEL] != -1) rlSetUniformMatrix(shader.locs[SHADER_LOC_MATRIX_MODEL], model);
+   rlSetUniformMatrix(shader.locs[SHADER_LOC_MATRIX_MVP], MatrixMultiply(MatrixMultiply(model, rlGetMatrixModelview()), rlGetMatrixProjection()));
+   rlEnableVertexArray(mesh.vaoId);
+   if (mesh.indices) rlDrawVertexArrayElements(0, mesh.triangleCount * 3, nullptr);
+   else rlDrawVertexArray(0, mesh.vertexCount);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::endDepthOnly() {
+   rlDisableVertexArray();
+   rlDisableShader();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
