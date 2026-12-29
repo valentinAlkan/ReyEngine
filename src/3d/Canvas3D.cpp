@@ -508,7 +508,7 @@ struct Canvas3D::DepthMaps {
 void Canvas3D::renderDepth(RenderContext3D& context, Internal::Drawable3D* node) {
    if (!node->getVisible() || node->getOwnViewOnly() || node->getForeground()) return;
    context.push(node->getLocalTransform());
-   if (node->getBlend() == Blend3D::OPAQUE &&
+   if (node->getBlend() == Blend3D::OPAQUE && node->getCastsShadow() &&
        (dynamic_cast<MeshInstance3D*>(node) || dynamic_cast<ModelInstance3D*>(node) || dynamic_cast<SkinnedModelInstance3D*>(node))) {
       const auto box = node->getLocalBounds();
       if (!box || context.mayShow(*box)) node->render3D(context);

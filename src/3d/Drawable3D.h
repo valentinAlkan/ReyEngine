@@ -246,6 +246,11 @@ namespace ReyEngine {
          /// (so close viewmodels never force a tiny world near plane or clip into walls). Excluded from shadows and AO.
          [[nodiscard]] inline bool getForeground() const {return _foreground;}
          inline void setForeground(bool foreground){_foreground = foreground;}
+         /// Whether what it draws itself (not its children) goes into the depth passes: the sun's shadow maps and the
+         /// depth ambient occlusion is worked out from. Off for things too small for their shadow to show (debris,
+         /// crumbs), each a draw in each of those passes.
+         [[nodiscard]] inline bool getCastsShadow() const {return _castsShadow;}
+         inline void setCastsShadow(bool casts){_castsShadow = casts;}
          /// Around whatever this draws itself (not its children), in its local space; none if it can't say. Canvas3D
          /// doesn't draw one whose box the camera can't see (its children it still asks); one without is always drawn.
          /// Nodes the mouse picks are hit by it too (Node3D::intersectRay).
@@ -259,6 +264,7 @@ namespace ReyEngine {
          Blend3D _blend = Blend3D::OPAQUE;
          bool _ownViewOnly = false;
          bool _foreground = false;
+         bool _castsShadow = true;
       private:
          Canvas3D* _canvas3D = nullptr;
       friend class ReyEngine::Canvas3D;
