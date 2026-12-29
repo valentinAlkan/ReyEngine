@@ -121,11 +121,14 @@ namespace ReyEngine {
          m.boneMatrices = const_cast<Matrix*>(skinning.data()); //only read, by DrawMesh
          m.boneCount = (int)skinning.size();
          Material resolved = material.getMaterial();
-         if (!material.getShader()) {
+         const bool skinnedDefault = !material.getShader();
+         if (skinnedDefault) {
             resolved.shader = _defaultSkinnedShader->getShader();
             setLattice(lattice);
+            setPartColors({});
          }
          DrawMesh(m, resolved, getTransform().matrix);
+         if (skinnedDefault) unbindPartColors();
          if (lattice && lattice->texture) unbindLattice();
       }
       /// The most parts a skinned mesh drawn with drawSkinnedParts can have (the skinning shaders' partColors).
@@ -141,15 +144,22 @@ namespace ReyEngine {
          m.boneCount = (int)skinning.size();
          Material resolved = material.getMaterial();
          resolved.shader = _defaultSkinnedShader->getShader();
-         const int colors = _defaultSkinnedShader->location("partColors");
-         if (colors >= 0 && !partColors.empty()) SetShaderValueV(resolved.shader, colors, partColors.data(), SHADER_UNIFORM_VEC4, (int)partColors.size());
+         setPartColors(partColors);
          setLattice(lattice);
          DrawMesh(m, resolved, getTransform().matrix);
+         unbindPartColors();
          if (lattice && lattice->texture) unbindLattice();
       }
       /// the default skinned shader's lattice, for the next draw (every draw sets it: none, for most)
       void setLattice(const SkinLattice* lattice) const;
       static void unbindLattice();
+      /// the texture unit the default skinned shader's part colours are bound to while it draws
+      static constexpr int SKIN_PARTS_SLOT = 16;
+      /// The default skinned shader's part colours, for the next draw: a texel each of a float texture (a uniform array
+      /// of MAX_SKINNED_PARTS, with the bones, was past the 1024 vectors NVIDIA allows a vertex shader, so the shader
+      /// didn't link there). None: every vertex white.
+      void setPartColors(std::span<const Vector4> partColors) const;
+      static void unbindPartColors();
       /// draw a model in the current local space, tinting all its materials
       void drawModel(const ReyModel& reyModel, const ColorRGBA& tint = Colors::white) const {
          const auto& model = reyModel.getModel();

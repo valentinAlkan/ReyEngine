@@ -198,14 +198,16 @@ vec3 bent(vec3 p, inout vec3 n) {
 )"
    // Skinning: each vertex moved by up to four bones' matrices (model from bind), by its weights, before the above.
    // A skinned mesh may be several parts drawn at once (RenderContext3D::drawSkinnedParts): each vertex's part is its
-   // colour's red (low byte) and green channels, and partColors each part's colour (a negative alpha: not drawn). White
+   // colour's red (low byte) and green channels, and partColors each part's colour, a texel of a float texture (a negative alpha: not drawn). White
    // (65535) is no part: white. The
    // colour is flat, as a material's colour would be, so it's exactly what it was given.
    constexpr char SKINNED_VS[] = R"(
 #version 330
 #define MAX_BONES 128
 #define MAX_PARTS 512
-uniform vec4 partColors[MAX_PARTS];
+uniform sampler2D partColors; // a texel each part (see setPartColors)
+uniform int partCount;
+vec4 partColor(int part) {return part < partCount ? texelFetch(partColors, ivec2(part, 0), 0) : vec4(1.0);}
 )" SKIN_LATTICE R"(
 
 in vec3 vertexPosition;
@@ -226,7 +228,7 @@ out vec2 fragTexCoord;
 flat out vec4 fragColor;
 void main() {
     int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
-    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    vec4 tint = partColor(part);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
@@ -251,7 +253,9 @@ void main() {
 #version 330
 #define MAX_BONES 128
 #define MAX_PARTS 512
-uniform vec4 partColors[MAX_PARTS];
+uniform sampler2D partColors; // a texel each part (see setPartColors)
+uniform int partCount;
+vec4 partColor(int part) {return part < partCount ? texelFetch(partColors, ivec2(part, 0), 0) : vec4(1.0);}
 )" SKIN_LATTICE R"(
 
 in vec3 vertexPosition;
@@ -265,7 +269,7 @@ out vec2 fragTexCoord;
 flat out vec4 fragColor;
 void main() {
     int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
-    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    vec4 tint = partColor(part);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
@@ -302,7 +306,9 @@ void main() {
 #version 330
 #define MAX_BONES 128
 #define MAX_PARTS 512
-uniform vec4 partColors[MAX_PARTS];
+uniform sampler2D partColors; // a texel each part (see setPartColors)
+uniform int partCount;
+vec4 partColor(int part) {return part < partCount ? texelFetch(partColors, ivec2(part, 0), 0) : vec4(1.0);}
 )" SKIN_LATTICE R"(
 
 in vec3 vertexPosition;
@@ -318,7 +324,7 @@ uniform vec3 viewPos;
 uniform int cameraRelative;
 void main() {
     int part = int(vertexColor.r * 255.0 + 0.5) + 256 * int(vertexColor.g * 255.0 + 0.5);
-    vec4 tint = part < MAX_PARTS ? partColors[part] : vec4(1.0);
+    vec4 tint = partColor(part);
     if (tint.a < 0.0) {gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;} //a part not drawn: outside the view
     mat4 skin = vertexBoneWeights.x * boneMatrices[int(vertexBoneIds.x)]
               + vertexBoneWeights.y * boneMatrices[int(vertexBoneIds.y)]
@@ -1108,6 +1114,33 @@ void LineBatch3D::addBoxEdges(const Vec3<float>& center, const std::array<Vec3<f
 /////////////////////////////////////////////////////////////////////////////////////////
 void LineBatch3D::addCapsuleEdges(const Vec3<float>& a, const Vec3<float>& b, float radius, const ColorRGBA& color, int slices, int rings) {
    add(Shapes3D::capsuleEdges(a, b, radius, slices, rings), color);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::setPartColors(std::span<const Vector4> partColors) const {
+   static unsigned int texture = 0; //made once there's a GL context, kept for as long as the program runs
+   if (!texture) {
+      const std::vector<float> clear(MAX_SKINNED_PARTS * 4, 1.0f);
+      texture = rlLoadTexture(clear.data(), (int)MAX_SKINNED_PARTS, 1, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
+   }
+   const Shader shader = _defaultSkinnedShader->getShader();
+   const int count = (int)std::min(partColors.size(), MAX_SKINNED_PARTS);
+   const int countAt = _defaultSkinnedShader->location("partCount"), colorsAt = _defaultSkinnedShader->location("partColors");
+   if (countAt >= 0) SetShaderValue(shader, countAt, &count, SHADER_UNIFORM_INT);
+   if (!count || colorsAt < 0) return;
+   rlUpdateTexture(texture, 0, 0, count, 1, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, partColors.data());
+   const int slot = SKIN_PARTS_SLOT;
+   SetShaderValue(shader, colorsAt, &slot, SHADER_UNIFORM_INT);
+   rlActiveTextureSlot(slot);
+   rlEnableTexture(texture);
+   rlActiveTextureSlot(0);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void RenderContext3D::unbindPartColors() {
+   rlActiveTextureSlot(SKIN_PARTS_SLOT);
+   rlDisableTexture();
+   rlActiveTextureSlot(0);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
