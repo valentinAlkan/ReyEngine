@@ -10,6 +10,10 @@
 // machine, or no window yet), loading still works and nothing plays.
 namespace ReyEngine {
    [[nodiscard]] bool audioReady();
+   /// everything played scaled by this (0 to 1; 1 as made), now or once the audio device opens: under any volumes of
+   /// the game's own (tests run muted with it)
+   void setMasterVolume(float volume);
+   [[nodiscard]] float getMasterVolume();
 
    class Sound {
    public:

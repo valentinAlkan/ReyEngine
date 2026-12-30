@@ -1,5 +1,6 @@
 #include "WindowPrototype.h"
 #include "Application.h"
+#include "Sound.h"
 #include "TypeTree.h"
 #include "Logger.h"
 
@@ -48,6 +49,7 @@ WindowPrototype::WindowPrototype(const std::string &title, int width, int height
    InitWindow(width, height, title.c_str());
    //sound, if there's a device to play it on (without one, sounds just don't play)
    InitAudioDevice();
+   setMasterVolume(getMasterVolume()); //(one set before the device opened)
    if (!IsAudioDeviceReady()) Logger::warn() << "No audio device: sounds won't play" << std::endl;
    Application::instance()._is_ready = true;
 }

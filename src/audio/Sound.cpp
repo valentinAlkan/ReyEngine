@@ -8,6 +8,15 @@ namespace ReyEngine {
 /////////////////////////////////////////////////////////////////////////////////////////
 bool audioReady() {return IsAudioDeviceReady();}
 
+namespace {float masterVolume = 1;}
+/////////////////////////////////////////////////////////////////////////////////////////
+void setMasterVolume(float volume) {
+   masterVolume = std::clamp(volume, 0.f, 1.f);
+   if (IsAudioDeviceReady()) ::SetMasterVolume(masterVolume);
+}
+/////////////////////////////////////////////////////////////////////////////////////////
+float getMasterVolume() {return masterVolume;}
+
 struct Sound::Voices {
    ::Sound source{};
    std::vector<::Sound> aliases;  //the others, sharing its samples
