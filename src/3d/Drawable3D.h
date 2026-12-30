@@ -137,7 +137,10 @@ namespace ReyEngine {
       /// Draw a skinned mesh of several parts at once, with the default skinned shader: each vertex's part is its colour's
       /// red and green channels (red + 256 green, 0 to MAX_SKINNED_PARTS - 1), and partColors gives each part's colour (multiplying the material's),
       /// or a negative alpha for a part not drawn. A vertex whose colour names no part (white: 65535) is drawn white.
-      void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors, const SkinLattice* lattice = nullptr) const {
+      /// Only the runs of its indices given (first, how many; at most 64, or all), if any: the vertices of the rest aren't
+      /// worked through at all.
+      void drawSkinnedParts(const ReyMesh& mesh, const ReyMaterial& material, std::span<const Matrix> skinning, std::span<const Vector4> partColors, const SkinLattice* lattice = nullptr,
+                            std::span<const std::array<int, 2>> runs = {}) const {
          if (!_defaultSkinnedShader || partColors.size() > MAX_SKINNED_PARTS) return;
          PolygonOffsetScope offset(material, _reversedZ);
          Mesh m = mesh.getMesh();
@@ -147,6 +150,7 @@ namespace ReyEngine {
          resolved.shader = _defaultSkinnedShader->getShader();
          setPartColors(partColors);
          setLattice(lattice);
+         if (!runs.empty() && runs.size() <= 64) rlSetNextElementRanges(&runs.front()[0], (int)runs.size());
          DrawMesh(m, resolved, getTransform().matrix);
          unbindPartColors();
          if (lattice && lattice->texture) unbindLattice();

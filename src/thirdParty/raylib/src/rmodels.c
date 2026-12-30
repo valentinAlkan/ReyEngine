@@ -1615,6 +1615,8 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform)
 
     int eyeCount = 1;
     if (rlIsStereoRenderEnabled()) eyeCount = 2;
+    const int *ranges = NULL;
+    const int runs = rlTakeNextElementRanges(&ranges); // (ReyEngine: only these runs of the indices, if set)
 
     for (int eye = 0; eye < eyeCount; eye++)
     {
@@ -1632,7 +1634,8 @@ void DrawMesh(Mesh mesh, Material material, Matrix transform)
         rlSetUniformMatrix(material.shader.locs[SHADER_LOC_MATRIX_MVP], matModelViewProjection);
 
         // Draw mesh
-        if (mesh.indices != NULL) rlDrawVertexArrayElements(0, mesh.triangleCount*3, 0);
+        if (mesh.indices != NULL && runs > 0) for (int r = 0; r < runs; r++) rlDrawVertexArrayElements(ranges[2*r], ranges[2*r + 1], 0); // (ReyEngine: only these)
+        else if (mesh.indices != NULL) rlDrawVertexArrayElements(0, mesh.triangleCount*3, 0);
         else rlDrawVertexArray(0, mesh.vertexCount);
     }
 

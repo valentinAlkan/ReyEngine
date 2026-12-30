@@ -746,6 +746,8 @@ RLAPI void rlSetVertexAttributeDefault(int locIndex, const void *value, int attr
 RLAPI void rlDrawVertexArray(int offset, int count);    // Draw vertex array (currently active vao)
 RLAPI void rlDrawVertexArrayLines(int offset, int count); // Draw vertex array as lines (ReyEngine's addition: see LineMesh3D)
 RLAPI void rlDrawVertexArrayElements(int offset, int count, const void *buffer); // Draw vertex array elements
+RLAPI void rlSetNextElementRanges(const int *ranges, int count);   // (ReyEngine) the next DrawMesh of an indexed mesh draws only these runs of its indices (pairs: first index, how many; count pairs, at most 64), the shader and the rest set up once
+RLAPI int rlTakeNextElementRanges(const int **ranges);             // (ReyEngine) the runs set for this draw (none: 0), forgotten once taken
 RLAPI void rlDrawVertexArrayInstanced(int offset, int count, int instances); // Draw vertex array (currently active vao) with instancing
 RLAPI void rlDrawVertexArrayElementsInstanced(int offset, int count, const void *buffer, int instances); // Draw vertex array elements with instancing
 
@@ -3967,6 +3969,22 @@ void rlDrawVertexArrayLines(int offset, int count)
 }
 
 // Draw vertex array elements
+static int rlglElementRanges[128] = { 0 };
+static int rlglElementRangeCount = 0;
+void rlSetNextElementRanges(const int *ranges, int count)
+{
+    if (count > 64) count = 0; // (too many: all of it)
+    for (int i = 0; i < 2*count; i++) rlglElementRanges[i] = ranges[i];
+    rlglElementRangeCount = count;
+}
+int rlTakeNextElementRanges(const int **ranges)
+{
+    const int count = rlglElementRangeCount;
+    *ranges = rlglElementRanges;
+    rlglElementRangeCount = 0;
+    return count;
+}
+
 void rlDrawVertexArrayElements(int offset, int count, const void *buffer)
 {
     // NOTE: Added pointer math separately from function to avoid UBSAN complaining

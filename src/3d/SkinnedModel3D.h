@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <expected>
 #include "GltfImport.h"
 #include "Node3D.h"
@@ -66,6 +67,7 @@ namespace ReyEngine {
       std::vector<std::shared_ptr<const Animation3D::AnimationClip>> _clips;
       std::vector<Part> _parts;
       std::shared_ptr<ReyMesh> _merged;
+      std::vector<std::array<int, 2>> _mergedRuns; //each part's run of the merged mesh's indices: first, how many
       std::shared_ptr<ReyTexture> _texture;
       std::vector<std::array<int, 2>> _atlasImages; //(each image's size, as they're put in the texture)
       std::shared_ptr<ReyMaterial> _mergedMaterial; //(white, with the texture: what the merged mesh is drawn with)
@@ -121,6 +123,7 @@ namespace ReyEngine {
       std::vector<bool> _partVisible;
       std::vector<std::shared_ptr<ReyMaterial>> _partMaterial; //this instance's own, where it has one
       mutable std::vector<Vector4> _partColors; //(drawing the merged mesh: each part's colour, or hidden)
+      mutable std::vector<std::array<int, 2>> _runs; //(and the runs of its indices shown)
       bool _showSkeleton = false;
       mutable RenderContext3D::SkinLattice _lattice; //(its texture, once uploaded)
       std::vector<float> _latticeMoves; //(each grid point's move: x, y, z)

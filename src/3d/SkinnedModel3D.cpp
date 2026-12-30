@@ -58,7 +58,7 @@ namespace {
 
    /// every part in one mesh, in order, each vertex's part in its colour's red (low byte) and green channels; none if they're too many, of too
    /// many vertices for 16 bit indices, or any is without normals (each part's mesh is drawn then)
-   std::shared_ptr<ReyMesh> uploadMerged(const std::vector<SkinnedMeshData>& parts){
+   std::shared_ptr<ReyMesh> uploadMerged(const std::vector<SkinnedMeshData>& parts, std::vector<std::array<int, 2>>& runs){
       if (parts.size() < 2 || parts.size() > RenderContext3D::MAX_SKINNED_PARTS) return {};
       size_t n = 0, indices = 0;
       for (const auto& part : parts) {
@@ -79,8 +79,10 @@ namespace {
       mesh.indices = (unsigned short*)MemAlloc((unsigned int)(indices * sizeof(unsigned short)));
       size_t v = 0, i = 0;
       V3 low = parts.front().positions.front(), high = low;
+      runs.clear();
       for (size_t p = 0; p < parts.size(); p++) {
          const auto& part = parts[p];
+         runs.push_back({(int)i, (int)part.indices.size()});
          for (size_t k = 0; k < part.indices.size(); k++) mesh.indices[i++] = (unsigned short)(v + part.indices[k]);
          for (size_t k = 0; k < part.vertexCount(); k++, v++) {
             const V3& a = part.positions[k];
@@ -248,7 +250,7 @@ std::expected<std::shared_ptr<SkinnedModel3D>, std::string> SkinnedModel3D::uplo
       const ColorRGBA mean(channel(texel[0] * c[0]), channel(texel[1] * c[1]), channel(texel[2] * c[2]), channel(c[3]));
       model->_parts.push_back({part.name, std::move(*mesh), std::move(material), mean, area});
    }
-   model->_merged = uploadMerged(source->meshes);
+   model->_merged = uploadMerged(source->meshes, model->_mergedRuns);
    model->_bounds = bounds.value_or(Box<float>());
    model->_boneBounds = boneBounds(data);
    return model;
@@ -395,7 +397,18 @@ void SkinnedModelInstance3D::render3D(RenderContext3D& context) const {
       _partColors[i] = _partVisible[i] ? Vector4{(float)c.r / 255.0f, (float)c.g / 255.0f, (float)c.b / 255.0f, (float)c.a / 255.0f} : Vector4{0, 0, 0, -1};
    }
    if (merged) {
-      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors, lattice);
+      // only the parts shown (a gib: one or two of a body's): their runs of the merged mesh's indices, those next to each
+      // other as one, so the vertices of the parts hidden aren't worked through at all (in every pass)
+      _runs.clear();
+      const auto& runs = _model->_mergedRuns;
+      bool all = runs.size() == parts.size();
+      for (size_t i = 0; i < parts.size() && all; i++) {
+         if (!_partVisible[i] || runs[i][1] == 0) continue;
+         if (!_runs.empty() && _runs.back()[0] + _runs.back()[1] == runs[i][0]) _runs.back()[1] += runs[i][1];
+         else _runs.push_back(runs[i]);
+      }
+      if (_runs.size() == 1 && _runs.front()[0] == 0 && (size_t)_runs.front()[1] == (size_t)_model->getMergedMesh()->getMesh().triangleCount * 3) _runs.clear(); //(all of it)
+      if (any) context.drawSkinnedParts(*_model->getMergedMesh(), white, _skinning, _partColors, lattice, _runs);
    } else {
       for (size_t i = 0; i < parts.size(); i++) {
          if (!_partVisible[i]) continue;
