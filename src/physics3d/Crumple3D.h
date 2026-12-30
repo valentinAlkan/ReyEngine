@@ -78,11 +78,15 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] float absorbed() const {return _absorbed;}
       [[nodiscard]] bool torn(size_t beam) const {return beam < _torn.size() && _torn[beam];}
       [[nodiscard]] size_t tornBeams() const {return _tornCount;}
+      /// whether a node's been torn off the lattice's biggest piece (it's left where it was torn off: unheld, it would
+      /// fly on for good, and the crash with it, as it'd never stop closing)
+      [[nodiscard]] bool loose(size_t node) const {return node < _loose.size() && _loose[node];}
+      [[nodiscard]] size_t looseNodes() const {return _looseCount;}
       /// a beam's length for good now, of its length as made (1 as made; less, crushed; more, stretched)
       [[nodiscard]] float set(size_t beam) const {return _rest[beam] / _made[beam];}
       /// how many times its shape has changed (a step of a crash, or its end)
       [[nodiscard]] uint32_t revision() const {return _revision;}
-      /// how far a node is from where it was made, at most (metres)
+      /// how far a node that isn't loose is from where it was made, at most (metres)
       [[nodiscard]] float deepest() const;
    private:
       CrumpleDef _def;
@@ -92,6 +96,9 @@ namespace ReyEngine::Physics3D {
       std::vector<float> _inverse;      //each node's inverse mass
       std::vector<bool> _torn;
       size_t _tornCount = 0;
+      std::vector<std::vector<uint32_t>> _beamsAt; //each node's beams
+      std::vector<bool> _loose;
+      size_t _looseCount = 0, _tornLooked = 0;   //(how many torn when loose nodes were last looked for)
       float _absorbed = 0, _totalMass = 0;
       uint32_t _revision = 0;
       // the crash under way, in the frame of what struck it (it's still, the lattice came at it)
@@ -101,6 +108,8 @@ namespace ReyEngine::Physics3D {
       std::vector<V3> _before, _p, _v, _prev; //(its shape as the crash began; each node's place, velocity, place a substep ago)
       float _elapsed = 0, _owed = 0, _energy = 0;
       void substep(float dt);
+      /// marks what tearing has cut off its biggest piece as loose
+      void findLoose();
       void settle();
       void fit();
    };

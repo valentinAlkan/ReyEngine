@@ -159,6 +159,51 @@ Crumple3D::Crumple3D(CrumpleDef def)
       _way.push_back(length > 0 ? along / length : V3());
    }
    _torn.assign(_def.beams.size(), false);
+   _beamsAt.resize(_def.nodes.size());
+   for (size_t j = 0; j < _def.beams.size(); j++) {
+      _beamsAt[_def.beams[j].a].push_back((uint32_t)j);
+      _beamsAt[_def.beams[j].b].push_back((uint32_t)j);
+   }
+   _loose.assign(_def.nodes.size(), false);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Crumple3D::findLoose() {
+   _tornLooked = _tornCount;
+   // the pieces its beams still hold together; all but the heaviest loose
+   const size_t count = _def.nodes.size();
+   std::vector<int> piece(count, -1);
+   std::vector<float> weights;
+   std::vector<uint32_t> todo;
+   for (size_t start = 0; start < count; start++) {
+      if (piece[start] >= 0 || _loose[start]) continue;
+      const int id = (int)weights.size();
+      weights.push_back(0);
+      piece[start] = id;
+      todo.assign(1, (uint32_t)start);
+      while (!todo.empty()) {
+         const uint32_t n = todo.back();
+         todo.pop_back();
+         weights[id] += _def.masses[n];
+         for (const uint32_t j : _beamsAt[n]) {
+            if (_torn[j]) continue;
+            const uint32_t other = _def.beams[j].a == n ? _def.beams[j].b : _def.beams[j].a;
+            if (piece[other] >= 0 || _loose[other]) continue;
+            piece[other] = id;
+            todo.push_back(other);
+         }
+      }
+   }
+   if (weights.size() < 2) return;
+   const int kept = (int)(std::max_element(weights.begin(), weights.end()) - weights.begin());
+   for (size_t i = 0; i < count; i++) {
+      if (_loose[i] || piece[i] == kept) continue;
+      _loose[i] = true;
+      _looseCount++;
+      // left where it was as the crash began (where it was torn off may already be far: what tears is what's flung)
+      if (i < _v.size()) _v[i] = V3();
+      if (i < _p.size() && i < _before.size()) _p[i] = _prev[i] = _before[i];
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -189,9 +234,10 @@ bool Crumple3D::step(float seconds) {
    for (int i = 0; i < substeps; i++) {
       substep(dt);
       _elapsed += dt;
+      if (_tornCount != _tornLooked) findLoose();
       // done once the lattice as a whole no longer closes on what struck it (it's stopped, or coming back off it)
       float closing = 0;
-      for (size_t n = 0; n < _v.size(); n++) closing += _def.masses[n] * _v[n].dot(_toward);
+      for (size_t n = 0; n < _v.size(); n++) if (!_loose[n]) closing += _def.masses[n] * _v[n].dot(_toward);
       if (closing <= 0 || _elapsed >= _def.longest) {
          settle();
          return false;
@@ -212,7 +258,7 @@ void Crumple3D::substep(float dt) {
    const size_t count = _p.size();
    for (size_t i = 0; i < count; i++) {
       _prev[i] = _p[i];
-      _p[i] = _p[i] + _v[i] * dt;
+      if (!_loose[i]) _p[i] = _p[i] + _v[i] * dt;
    }
    // each beam: past its yield it gives way for good (its rest length moves till what it carries is its yield; crushed
    // solid, no further), stretched past tearing it tears; then it pulls or pushes its ends towards its rest length
@@ -220,6 +266,7 @@ void Crumple3D::substep(float dt) {
    for (size_t j = 0; j < _def.beams.size(); j++) {
       if (_torn[j]) continue;
       const CrumpleBeam& b = _def.beams[j];
+      if (_loose[b.a] || _loose[b.b]) continue; //(what's torn off stays as it was torn off)
       const V3 d = _p[b.b] - _p[b.a];
       const float length = std::sqrt(d.dot(d));
       if (!(length > 1e-9f)) continue;
@@ -256,7 +303,7 @@ void Crumple3D::substep(float dt) {
    // what struck it: no node past its stop, and one against it held back from sliding along it
    for (size_t i = 0; i < count; i++) {
       const float stop = _stops[i];
-      if (stop == FLT_MAX) continue;
+      if (stop == FLT_MAX || _loose[i]) continue;
       const float along = _p[i].dot(_toward);
       if (along <= stop) continue;
       _p[i] = _p[i] + _toward * (stop - along);
@@ -291,6 +338,7 @@ void Crumple3D::fit() {
    // follows what's whole, not where it's bent.
    const size_t count = _p.size();
    std::vector<float> weights(_def.masses.begin(), _def.masses.end());
+   for (size_t i = 0; i < count; i++) if (_loose[i]) weights[i] = 0; //(where it was torn off: nothing to fit to)
    Mat3 back;
    V3 c, c0;
    for (int pass = 0; pass < 4; pass++) {
@@ -319,6 +367,6 @@ void Crumple3D::fit() {
 /////////////////////////////////////////////////////////////////////////////////////////
 float Crumple3D::deepest() const {
    float most = 0;
-   for (size_t i = 0; i < _shape.size(); i++) most = std::max(most, (_shape[i] - _def.nodes[i]).magnitude());
+   for (size_t i = 0; i < _shape.size(); i++) if (!_loose[i]) most = std::max(most, (_shape[i] - _def.nodes[i]).magnitude());
    return most;
 }

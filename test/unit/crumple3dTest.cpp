@@ -138,6 +138,23 @@ int main(){
       CHECK(std::fabs(bar.crushedAt(-0.5f)) < 0.03f);
       CHECK(back < 0.02f);
    }
+   {  // struck again and again, hard, by a pole: what's torn off is left where it was (it flew on for good, and each
+      // crash with it, to its longest: a truck pinned by a tank, replay-20261229-230818), and each crash still ends
+      Bar bar(1500);
+      int longest = 0;
+      for (int k = 0; k < 12; k++) {
+         bar.lattice->strike({0, 0, 1}, 40, bar.wall(0.3f));
+         int steps = 0;
+         while (bar.lattice->step(1.f / 120)) steps++;
+         longest = std::max(longest, steps);
+      }
+      float farthest = 0;
+      for (size_t i = 0; i < bar.lattice->nodes().size(); i++) farthest = std::max(farthest, (bar.lattice->nodes()[i] - bar.lattice->made()[i]).magnitude());
+      std::printf("12 hard pole strikes: %zu beams torn, %zu nodes loose, farthest %.2f m, longest crash %d steps\n", bar.lattice->tornBeams(), bar.lattice->looseNodes(), farthest, longest);
+      CHECK(bar.lattice->looseNodes() > 0);
+      CHECK(farthest < 4);
+      CHECK(longest < (int)(bar.lattice->def().longest * 120) - 1);
+   }
    {  // stepped a little at a time, it ends as stepped in one go; and it plays out the same every time
       Bar a, b;
       a.lattice->strike({0, 0, 1}, 9, a.wall());
