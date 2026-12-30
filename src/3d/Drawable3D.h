@@ -200,6 +200,12 @@ namespace ReyEngine {
       /// the nodes drawn, and those left out as the camera couldn't see them (Canvas3D counts them)
       struct Counts {unsigned drawn = 0, culled = 0;};
       Counts counts;
+      /// The polygon offset (depth bias) OpenGL has: kept here, as only the 3D canvas changes it, so it's never asked
+      /// for (a glGet makes a threaded driver, NVIDIA's, catch up with all that's been sent first: a stall each time).
+      /// Change it only through setPolygonOffset.
+      struct PolygonOffset {bool on = false; float factor = 0, units = 0;};
+      static PolygonOffset polygonOffset;
+      static void setPolygonOffset(const PolygonOffset& offset);
    private:
       struct PolygonOffsetScope {
          PolygonOffsetScope(const ReyMaterial& material, bool reversedZ);
@@ -208,8 +214,7 @@ namespace ReyEngine {
          PolygonOffsetScope& operator=(const PolygonOffsetScope&) = delete;
       private:
          bool _active = false;
-         bool _wasEnabled = false;
-         float _prevFactor = 0, _prevUnits = 0;
+         PolygonOffset _before;
       };
       void drawDepthOnly(const ReyMesh& mesh, const ReyMaterial& material) const;
       bool _depthOnly = false;

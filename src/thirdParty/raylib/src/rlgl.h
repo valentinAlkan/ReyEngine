@@ -608,6 +608,7 @@ RLAPI void rlMultMatrixf(const float *matf);            // Multiply the current 
 RLAPI void rlFrustum(double left, double right, double bottom, double top, double znear, double zfar);
 RLAPI void rlOrtho(double left, double right, double bottom, double top, double znear, double zfar);
 RLAPI void rlViewport(int x, int y, int width, int height); // Set the viewport area
+RLAPI void rlGetViewport(int *viewport);                // (ReyEngine) the viewport last set through rlViewport: x, y, width, height (no glGet: on a threaded driver that waits for it to catch up)
 RLAPI void rlSetClipPlanes(double nearPlane, double farPlane);    // Set clip planes distances
 RLAPI double rlGetCullDistanceNear(void);               // Get cull plane distance near
 RLAPI double rlGetCullDistanceFar(void);                // Get cull plane distance far
@@ -672,6 +673,7 @@ RLAPI void rlEnableColorBlend(void);                    // Enable color blending
 RLAPI void rlDisableColorBlend(void);                   // Disable color blending
 RLAPI void rlEnableDepthTest(void);                     // Enable depth test
 RLAPI void rlDisableDepthTest(void);                    // Disable depth test
+RLAPI bool rlIsDepthTestEnabled(void);                  // (ReyEngine) whether the depth test is on, as last set through rlgl (no glGet)
 RLAPI void rlEnableDepthMask(void);                     // Enable depth write
 RLAPI void rlDisableDepthMask(void);                    // Disable depth write
 RLAPI void rlEnableBackfaceCulling(void);               // Enable backface culling
@@ -822,6 +824,13 @@ RLAPI void rlLoadDrawQuad(void);     // Load and draw a quad
 ************************************************************************************/
 
 #if defined(RLGL_IMPLEMENTATION)
+
+// (ReyEngine) State rlgl sets, remembered, so asking for it needn't ask OpenGL: a glGet makes a threaded driver (NVIDIA's)
+// catch up with everything sent so far first, a stall of up to milliseconds. All of it must be changed through rlgl.
+static unsigned int rlglDrawFramebuffer = 0;
+static int rlglViewport[4] = { 0 };
+static bool rlglDepthTest = false;
+#define RLGL_TRACK_FRAMEBUFFER(target, id) do { if ((target) == 0x8D40 /*GL_FRAMEBUFFER*/ || (target) == 0x8CA9 /*GL_DRAW_FRAMEBUFFER*/) rlglDrawFramebuffer = (id); } while (0)
 
 // Expose OpenGL functions from glad in raylib
 #if defined(BUILD_LIBTYPE_SHARED)
@@ -1397,6 +1406,12 @@ void rlOrtho(double left, double right, double bottom, double top, double znear,
 void rlViewport(int x, int y, int width, int height)
 {
     glViewport(x, y, width, height);
+    rlglViewport[0] = x; rlglViewport[1] = y; rlglViewport[2] = width; rlglViewport[3] = height;
+}
+
+void rlGetViewport(int *viewport)
+{
+    for (int i = 0; i < 4; i++) viewport[i] = rlglViewport[i];
 }
 
 // Set clip planes distances
@@ -1831,25 +1846,21 @@ void rlDisableShader(void)
 void rlEnableFramebuffer(unsigned int id)
 {
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
-    glBindFramebuffer(GL_FRAMEBUFFER, id);
+    glBindFramebuffer(GL_FRAMEBUFFER, id); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, id);
 #endif
 }
 
 // return the active render texture (fbo)
 unsigned int rlGetActiveFramebuffer(void)
 {
-    GLint fboId = 0;
-#if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES3)) && defined(RLGL_RENDER_TEXTURES_HINT)
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fboId);
-#endif
-    return fboId;
+    return rlglDrawFramebuffer; // (ReyEngine: as last bound through rlgl, not glGet)
 }
 
 // Disable rendering to texture
 void rlDisableFramebuffer(void)
 {
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);
 #endif
 }
 
@@ -1866,6 +1877,7 @@ void rlBindFramebuffer(unsigned int target, unsigned int framebuffer)
 {
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
     glBindFramebuffer(target, framebuffer);
+    RLGL_TRACK_FRAMEBUFFER(target, framebuffer);
 #endif
 }
 
@@ -1928,10 +1940,11 @@ void rlEnableColorBlend(void) { glEnable(GL_BLEND); }
 void rlDisableColorBlend(void) { glDisable(GL_BLEND); }
 
 // Enable depth test
-void rlEnableDepthTest(void) { glEnable(GL_DEPTH_TEST); }
+void rlEnableDepthTest(void) { glEnable(GL_DEPTH_TEST); rlglDepthTest = true; }
 
 // Disable depth test
-void rlDisableDepthTest(void) { glDisable(GL_DEPTH_TEST); }
+void rlDisableDepthTest(void) { glDisable(GL_DEPTH_TEST); rlglDepthTest = false; }
+bool rlIsDepthTestEnabled(void) { return rlglDepthTest; }
 
 // Enable depth write
 void rlEnableDepthMask(void) { glDepthMask(GL_TRUE); }
@@ -2288,6 +2301,7 @@ void rlglInit(int width, int height)
     // Init state: Depth test
     glDepthFunc(GL_LEQUAL);                                 // Type of depth testing to apply
     glDisable(GL_DEPTH_TEST);                               // Disable depth testing for 2D (only used for 3D)
+    rlglDepthTest = false;
 
     // Init state: Blending mode
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);      // Color blending function (how colors are mixed)
@@ -3653,7 +3667,7 @@ void *rlReadTexturePixels(unsigned int id, int width, int height, int format)
     // NOTE: This behaviour could be conditioned by graphic driver...
     unsigned int fboId = rlLoadFramebuffer();
 
-    glBindFramebuffer(GL_FRAMEBUFFER, fboId);
+    glBindFramebuffer(GL_FRAMEBUFFER, fboId); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, fboId);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // Attach our texture to FBO
@@ -3663,7 +3677,7 @@ void *rlReadTexturePixels(unsigned int id, int width, int height, int format)
     pixels = (unsigned char *)RL_MALLOC(rlGetPixelDataSize(width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8));
     glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);
 
     // Clean up temporal fbo
     rlUnloadFramebuffer(fboId);
@@ -3711,7 +3725,7 @@ unsigned int rlLoadFramebuffer(void)
 
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
     glGenFramebuffers(1, &fboId);       // Create the framebuffer object
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);   // Unbind any framebuffer
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);   // Unbind any framebuffer
 #endif
 
     return fboId;
@@ -3722,7 +3736,7 @@ unsigned int rlLoadFramebuffer(void)
 void rlFramebufferAttach(unsigned int fboId, unsigned int texId, int attachType, int texType, int mipLevel)
 {
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
-    glBindFramebuffer(GL_FRAMEBUFFER, fboId);
+    glBindFramebuffer(GL_FRAMEBUFFER, fboId); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, fboId);
 
     switch (attachType)
     {
@@ -3755,7 +3769,7 @@ void rlFramebufferAttach(unsigned int fboId, unsigned int texId, int attachType,
         default: break;
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);
 #endif
 }
 
@@ -3765,7 +3779,7 @@ bool rlFramebufferComplete(unsigned int id)
     bool result = false;
 
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
-    glBindFramebuffer(GL_FRAMEBUFFER, id);
+    glBindFramebuffer(GL_FRAMEBUFFER, id); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, id);
 
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 
@@ -3783,7 +3797,7 @@ bool rlFramebufferComplete(unsigned int id)
         }
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);
 
     result = (status == GL_FRAMEBUFFER_COMPLETE);
 #endif
@@ -3798,7 +3812,7 @@ void rlUnloadFramebuffer(unsigned int id)
 #if (defined(GRAPHICS_API_OPENGL_33) || defined(GRAPHICS_API_OPENGL_ES2)) && defined(RLGL_RENDER_TEXTURES_HINT)
     // Query depth attachment to automatically delete texture/renderbuffer
     int depthType = 0, depthId = 0;
-    glBindFramebuffer(GL_FRAMEBUFFER, id);   // Bind framebuffer to query depth texture type
+    glBindFramebuffer(GL_FRAMEBUFFER, id); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, id);   // Bind framebuffer to query depth texture type
     glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &depthType);
 
     // TODO: Review warning retrieving object name in WebGL
@@ -3813,7 +3827,7 @@ void rlUnloadFramebuffer(unsigned int id)
     // NOTE: If a texture object is deleted while its image is attached to the *currently bound* framebuffer,
     // the texture image is automatically detached from the currently bound framebuffer
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); RLGL_TRACK_FRAMEBUFFER(GL_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &id);
 
     TRACELOG(RL_LOG_INFO, "FBO: [ID %i] Unloaded framebuffer from VRAM (GPU)", id);

@@ -536,8 +536,8 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       ScopeScissor::ScopeSuspend clip;
       const unsigned previous = rlGetActiveFramebuffer();
       int viewport[4];
-      glGetIntegerv(GL_VIEWPORT, viewport);
-      const bool depthEnabled = glIsEnabled(GL_DEPTH_TEST);
+      rlGetViewport(viewport); //(as rlgl last set them: asking OpenGL makes a threaded driver catch up first)
+      const bool depthEnabled = rlIsDepthTestEnabled();
       const int size = sun >= 0 ? std::clamp(env.resolution, 256, 4096) : 0;
       const int w = ao ? std::max(1, viewport[2]/2) : 0, h = ao ? std::max(1, viewport[3]/2) : 0;
       if (!_depthMaps || _depthMaps->size != size || _depthMaps->width != w || _depthMaps->height != h || _depthMaps->reversedZ != reversedZ)
@@ -551,8 +551,8 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
       auto setDepthMode = [&](int camRel) {
          for (const auto& program : {maps.rigid, maps.skinned}) {
             const Shader& s = program->getShader();
-            SetShaderValue(s, GetShaderLocation(s, "cameraRelative"), &camRel, SHADER_UNIFORM_INT);
-            if (camRel) SetShaderValue(s, GetShaderLocation(s, "viewPos"), &_camera3D.position, SHADER_UNIFORM_VEC3);
+            SetShaderValue(s, program->location("cameraRelative"), &camRel, SHADER_UNIFORM_INT);
+            if (camRel) SetShaderValue(s, program->location("viewPos"), &_camera3D.position, SHADER_UNIFORM_VEC3);
          }
       };
       auto drawDepth = [&](int i, Matrix modelView, Matrix proj, bool zeroToOne){
@@ -574,12 +574,8 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          rlDrawRenderBatchActive();
       };
       // Bias by projected triangle slope for the 3x3 filter, especially at grazing sun angles.
-      const bool biased = glIsEnabled(GL_POLYGON_OFFSET_FILL);
-      float factor, units;
-      glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &factor);
-      glGetFloatv(GL_POLYGON_OFFSET_UNITS, &units);
-      glEnable(GL_POLYGON_OFFSET_FILL);
-      glPolygonOffset(1.85f, 2.f);
+      const RenderContext3D::PolygonOffset before = RenderContext3D::polygonOffset;
+      RenderContext3D::setPolygonOffset({true, 1.85f, 2.f});
       setDepthMode(0);
       for (int i = 0; sun >= 0 && i < 2; i++) {
          // Snap in light space. A stationary surface keeps its texels as the camera moves.
@@ -592,8 +588,7 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
          maps.vp[i] = MatrixMultiply(light, ortho);
          drawDepth(i, light, ortho, false);
       }
-      glPolygonOffset(factor, units);
-      if (!biased) glDisable(GL_POLYGON_OFFSET_FILL);
+      RenderContext3D::setPolygonOffset(before);
       if (ao) {
          rlViewport(0, 0, w, h);
          setDepthMode(1);
@@ -608,7 +603,7 @@ void Canvas3D::prepareEnvironment(Canvas3D& scene, const std::vector<const Light
    } else _depthMaps.reset();
    for (const auto& program : {_lightShader, _skinnedLightShader}) {
       const Shader& s = program->getShader();
-      auto loc = [&](const char* name){return GetShaderLocation(s, name);};
+      auto loc = [&](const char* name){return program->location(name);};
       const auto ground = colorToVec3(env.hemispheric ? env.ground : scene._ambient);
       const auto haze = colorToVec3(env.haze);
       SetShaderValue(s, loc("ground"), &ground, SHADER_UNIFORM_VEC3);
@@ -1021,24 +1016,31 @@ void RenderContext3D::endDepthOnly() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+RenderContext3D::PolygonOffset RenderContext3D::polygonOffset;
+void RenderContext3D::setPolygonOffset(const PolygonOffset& offset) {
+   if (offset.on != polygonOffset.on) {
+      if (offset.on) glEnable(GL_POLYGON_OFFSET_FILL);
+      else glDisable(GL_POLYGON_OFFSET_FILL);
+   }
+   if (offset.factor != polygonOffset.factor || offset.units != polygonOffset.units) glPolygonOffset(offset.factor, offset.units);
+   polygonOffset = offset;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 RenderContext3D::PolygonOffsetScope::PolygonOffsetScope(const ReyMaterial& material, bool reversedZ) {
    if (!material.hasPolygonOffset()) return;
    _active = true;
    rlDrawRenderBatchActive();
-   _wasEnabled = glIsEnabled(GL_POLYGON_OFFSET_FILL) == GL_TRUE;
-   glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &_prevFactor);
-   glGetFloatv(GL_POLYGON_OFFSET_UNITS, &_prevUnits);
+   _before = polygonOffset;
    const float sign = reversedZ ? -1.f : 1.f;
-   glEnable(GL_POLYGON_OFFSET_FILL);
-   glPolygonOffset(sign * material.getPolygonOffsetFactor(), sign * material.getPolygonOffsetUnits());
+   setPolygonOffset({true, sign * material.getPolygonOffsetFactor(), sign * material.getPolygonOffsetUnits()});
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
 RenderContext3D::PolygonOffsetScope::~PolygonOffsetScope() {
    if (!_active) return;
    rlDrawRenderBatchActive();
-   glPolygonOffset(_prevFactor, _prevUnits);
-   if (!_wasEnabled) glDisable(GL_POLYGON_OFFSET_FILL);
+   setPolygonOffset(_before);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////

@@ -561,9 +561,9 @@ void ScopeScissor::apply() {
    }
    GLboolean colors[4];
    glGetBooleanv(GL_COLOR_WRITEMASK, colors);
-   const bool culled = glIsEnabled(GL_CULL_FACE), depthTested = glIsEnabled(GL_DEPTH_TEST);
+   const bool culled = glIsEnabled(GL_CULL_FACE), depthTested = rlIsDepthTestEnabled();
    glDisable(GL_CULL_FACE); //a mirrored region goes round the other way
-   glDisable(GL_DEPTH_TEST);
+   rlDisableDepthTest();
    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
    glStencilMask(0xFF);
    glClearStencil(0);
@@ -585,7 +585,7 @@ void ScopeScissor::apply() {
    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
    glColorMask(colors[0], colors[1], colors[2], colors[3]);
    if (culled) glEnable(GL_CULL_FACE);
-   if (depthTested) glEnable(GL_DEPTH_TEST);
+   if (depthTested) rlEnableDepthTest();
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
