@@ -34,6 +34,14 @@ namespace ReyEngine {
       /// Uploads the vertices to the GPU: main thread only, once a window exists. The CPU copy is let go unless keepCpuCopy,
       /// but the bounding box is kept either way. Without the CPU copy the mesh can only be picked against its bounding box.
       static std::shared_ptr<ReyMesh> upload(const MeshData& data, bool keepCpuCopy = false);
+      /// For a mesh changed often (a batch of moving pieces put together each frame): its buffers made with room for
+      /// capacity vertices (at least the data's), all of them (normals, colours, texture coordinates), so update can send
+      /// new vertices into them. Making buffers has a threaded driver (NVIDIA's) catch up with all that's been sent
+      /// first (with vsync on, waiting for the display); sending into them doesn't.
+      static std::shared_ptr<ReyMesh> uploadDynamic(const MeshData& data, size_t capacity);
+      /// a mesh made by uploadDynamic given new vertices, if they fit in its room (false: they don't, nothing's changed)
+      bool update(const MeshData& data);
+      [[nodiscard]] size_t getCapacity() const {return _capacity;}
       /// takes ownership of a mesh already uploaded (with UploadMesh), without its CPU copy: its bounds can't be worked
       /// out from it, so they're given
       static std::shared_ptr<ReyMesh> adopt(const Mesh& uploaded, const Box<float>& bounds){return std::shared_ptr<ReyMesh>(new ReyMesh(uploaded, bounds));}
@@ -54,6 +62,7 @@ namespace ReyEngine {
       ReyMesh(const Mesh& mesh, const Box<float>& bounds): _mesh(mesh), _bounds(bounds){}
       Mesh _mesh = {};
       Box<float> _bounds;
+      size_t _capacity = 0; //(uploadDynamic: the vertices its buffers have room for; 0 for any other)
    };
 
    /// A raylib Material whose shader and diffuse texture are shared rather than owned, so releasing the material

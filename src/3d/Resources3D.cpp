@@ -111,8 +111,57 @@ std::shared_ptr<ReyMesh> ReyMesh::upload(const MeshData& data, bool keepCpuCopy)
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+std::shared_ptr<ReyMesh> ReyMesh::uploadDynamic(const MeshData& data, size_t capacity) {
+   const size_t n = data.vertexCount();
+   capacity = std::max({capacity, n, (size_t)3});
+   capacity -= capacity % 3;
+   // all of it, the room past the data zeros (degenerate: nothing drawn there, and only n are drawn anyway)
+   std::vector<Vec3<float>> positions(capacity), normals(capacity);
+   std::vector<Vec2<float>> texcoords(capacity);
+   std::vector<ColorRGBA> colors(capacity, ColorRGBA(255, 255, 255, 255));
+   std::copy(data.positions.begin(), data.positions.end(), positions.begin());
+   std::copy(data.normals.begin(), data.normals.end(), normals.begin());
+   std::copy(data.texcoords.begin(), data.texcoords.end(), texcoords.begin());
+   std::copy(data.colors.begin(), data.colors.end(), colors.begin());
+   Mesh mesh = {};
+   mesh.vertexCount = (int)capacity;
+   mesh.triangleCount = (int)(capacity / 3);
+   mesh.vertices = (float*)positions.data();
+   mesh.normals = (float*)normals.data();
+   mesh.texcoords = (float*)texcoords.data();
+   mesh.colors = (unsigned char*)colors.data();
+   UploadMesh(&mesh, true);
+   mesh.vertices = mesh.normals = mesh.texcoords = nullptr;
+   mesh.colors = nullptr;
+   mesh.vertexCount = (int)n; //(what's drawn)
+   mesh.triangleCount = (int)(n / 3);
+   auto made = std::shared_ptr<ReyMesh>(new ReyMesh(mesh, data.getBoundingBox()));
+   made->_capacity = capacity;
+   return made;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool ReyMesh::update(const MeshData& data) {
+   const size_t n = data.vertexCount();
+   if (!_capacity || n > _capacity || n % 3) return false;
+   const auto send = [&](int buffer, const void* source, size_t bytes){if (bytes) rlUpdateVertexBuffer(_mesh.vboId[buffer], source, (int)bytes, 0);};
+   send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION, data.positions.data(), n * sizeof(Vec3<float>));
+   // (what the data hasn't, as uploadDynamic fills it in)
+   if (data.normals.size() == n) send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL, data.normals.data(), n * sizeof(Vec3<float>));
+   else {const std::vector<Vec3<float>> none(n); send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_NORMAL, none.data(), n * sizeof(Vec3<float>));}
+   if (data.texcoords.size() == n) send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, data.texcoords.data(), n * sizeof(Vec2<float>));
+   else {const std::vector<Vec2<float>> none(n); send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, none.data(), n * sizeof(Vec2<float>));}
+   if (data.colors.size() == n) send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR, data.colors.data(), n * sizeof(ColorRGBA));
+   else {const std::vector<ColorRGBA> white(n, ColorRGBA(255, 255, 255, 255)); send(RL_DEFAULT_SHADER_ATTRIB_LOCATION_COLOR, white.data(), n * sizeof(ColorRGBA));}
+   _mesh.vertexCount = (int)n;
+   _mesh.triangleCount = (int)(n / 3);
+   _bounds = data.getBoundingBox();
+   return true;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 ReyMesh::~ReyMesh() {
-   if (!_mesh.vertexCount) return;
+   if (!_mesh.vertexCount && !_mesh.vaoId) return;
    auto& cache = OrphanCache3D::instance();
    std::scoped_lock lock(cache.mtx);
    cache.meshes.push_back(_mesh);
