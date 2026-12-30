@@ -18,6 +18,11 @@ namespace ReyEngine {
       {}
       void setMesh(const std::shared_ptr<ReyMesh>& mesh){_mesh = mesh;}
       [[nodiscard]] const std::shared_ptr<ReyMesh>& getMesh() const {return _mesh;}
+      /// For what's drawn anew from time to time (a carved block, cut flesh): these vertices, sent into the mesh it has if
+      /// that's one this made with room for them (ReyMesh::uploadDynamic), else a new one with half as much again to
+      /// spare; none, if they're empty. Making a mesh has NVIDIA's threaded driver catch up with all that's been sent
+      /// (with vsync on, waiting for the display there); sending into one doesn't. Its mesh mustn't be another's.
+      void setMeshData(const MeshData& data);
       void setMaterial(const std::shared_ptr<ReyMaterial>& material){_material = material;}
       [[nodiscard]] const std::shared_ptr<ReyMaterial>& getMaterial() const {return _material;}
       /// bounds of the mesh in local space

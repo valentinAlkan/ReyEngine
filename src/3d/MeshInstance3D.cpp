@@ -15,6 +15,13 @@ void MeshInstance3D::render3D(RenderContext3D& context) const {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+void MeshInstance3D::setMeshData(const MeshData& data) {
+   if (data.empty()) {_mesh = nullptr; return;}
+   if (_mesh && _mesh->getCapacity() && _mesh->update(data)) return;
+   _mesh = ReyMesh::uploadDynamic(data, data.vertexCount() * 3 / 2 + 768);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 std::optional<R_FLOAT> MeshInstance3D::intersectRay(const Ray3D& sceneRay) const {
    //cheap bounds test first
    auto boundsHit = Node3D::intersectRay(sceneRay);

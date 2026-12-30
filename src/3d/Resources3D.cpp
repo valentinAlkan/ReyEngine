@@ -130,7 +130,7 @@ std::shared_ptr<ReyMesh> ReyMesh::uploadDynamic(const MeshData& data, size_t cap
    mesh.normals = (float*)normals.data();
    mesh.texcoords = (float*)texcoords.data();
    mesh.colors = (unsigned char*)colors.data();
-   UploadMesh(&mesh, true);
+   UploadMesh(&mesh, false); //(not marked dynamic: NVIDIA keeps those in the system's memory, and drawing them, every pass, costs more than sending into these now and then)
    mesh.vertices = mesh.normals = mesh.texcoords = nullptr;
    mesh.colors = nullptr;
    mesh.vertexCount = (int)n; //(what's drawn)
