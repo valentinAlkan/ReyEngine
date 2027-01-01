@@ -136,6 +136,20 @@ target_include_directories(ReyEngineDMath PUBLIC src/dmath)
 target_compile_options(ReyEngineDMath PRIVATE -ffp-contract=off -fno-fast-math)
 set_source_files_properties(${REY_DMATH_CORE_MATH} PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/dmath/builtins.h")
 
+# Scripts for a simulation, in Lua (see src/script/Script.h). Lua's own sources are built as C++, so its errors unwind as
+# exceptions, and with LuaSetup.h before each, so nothing in it differs from run to run. Only the parts scripts are given:
+# no files, system, debug or loading of other code.
+set(REY_LUA_SOURCES lapi lauxlib lbaselib lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate
+    lstring lstrlib ltable ltablib ltm lundump lvm lzio)
+list(TRANSFORM REY_LUA_SOURCES PREPEND src/thirdParty/lua/)
+list(TRANSFORM REY_LUA_SOURCES APPEND .c)
+set_source_files_properties(${REY_LUA_SOURCES} PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-w;-include;${CMAKE_CURRENT_SOURCE_DIR}/src/script/LuaSetup.h")
+add_library(ReyEngineComponentScript STATIC src/script/Script.cpp ${REY_LUA_SOURCES})
+target_include_directories(ReyEngineComponentScript PUBLIC src/script src/thirdParty/lua)
+target_link_libraries(ReyEngineComponentScript PUBLIC ReyEngineDMath)
+target_compile_features(ReyEngineComponentScript PUBLIC cxx_std_23)
+target_compile_options(ReyEngineComponentScript PRIVATE -ffp-contract=off)
+
 # rey_dmath_guard(<target> <file>...): before <target> builds, whenever one of the files has changed, fail if any calls
 # the C library's maths (std::sin and the rest) instead of DMath (see cmake/DMathGuard.cmake). For a simulation's
 # sources, which must play out the same everywhere. Paths are from the calling CMakeLists.txt's directory.
@@ -480,6 +494,10 @@ if(REY_ENABLE_UNIT_TESTS)
     target_link_libraries(ReyDMathTest PRIVATE ReyEngineDMath)
     target_compile_options(ReyDMathTest PRIVATE -ffp-contract=off)
     add_test(NAME ReyDMathTest COMMAND ReyDMathTest)
+    # scripts: tasks, mistakes, the same every run
+    add_executable(ReyScriptTest test/unit/scriptTest.cpp)
+    target_link_libraries(ReyScriptTest PRIVATE ReyEngineComponentScript)
+    add_test(NAME ReyScriptTest COMMAND ReyScriptTest)
     # skeletal animation, without raylib
     add_executable(ReyAnimation3DTest test/unit/animation3dTest.cpp)
     target_link_libraries(ReyAnimation3DTest PRIVATE ReyEngineComponentAnimation3D)
