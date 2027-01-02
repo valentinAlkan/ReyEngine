@@ -83,6 +83,11 @@ int main() {
       CHECK(has(wrongIn("print('a')\nwait(1)"), "test.lua:2: only what's run as a task can wait"));
       CHECK(wrongIn("run(function() error({}) end)") == "test.lua:1: an error that's a table");
    }
+   {  // looked over without being run
+      const auto bad = Script::check("local a = 1\nif a then", "x.lua");
+      CHECK(bad && bad->line == 2 && bad->file == "x.lua" && has(bad->message, "'end' expected"));
+      CHECK(!Script::check("while true do end", "x.lua"));
+   }
    {  // never waiting, filling the memory, starting tasks without end: each cut off
       Run r("run(function() while true do end end)\nrun(function() print('on') end)");
       r.steps(1);

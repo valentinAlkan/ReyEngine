@@ -57,6 +57,8 @@ namespace ReyEngine {
       /// mistake in it (see errors); what it started before that still goes. prelude: the host's own Lua, whose lines
       /// aren't blamed for mistakes (the script's that called it are).
       bool load(std::string_view text, const std::string& file, bool prelude = false);
+      /// what's wrong with a text as Lua, if anything, without running it
+      [[nodiscard]] static std::optional<ScriptError> check(std::string_view text, const std::string& file);
       /// every task that's done waiting, in the order they were started. Those started meanwhile begin the next step.
       void step();
       /// tasks still going
@@ -90,6 +92,9 @@ namespace ReyEngine {
       /// a thread run till it waits, ends or fails (said in errors)
       int resume(lua_State* thread, int arguments);
       void failed(lua_State* thread);
+      /// a mistake as Lua's compiler says it: "file:line: what's wrong"
+      static ScriptError unreadable(const char* said, const std::string& file);
+      void keep(ScriptError error);
 
       lua_State* _lua = nullptr;
       void* _host = nullptr;

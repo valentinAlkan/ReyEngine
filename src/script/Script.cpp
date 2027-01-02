@@ -343,6 +343,11 @@ void Script::failed(lua_State* thread) {
       error.line = at.currentline;
       break;
    }
+   keep(std::move(error));
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void Script::keep(ScriptError error) {
    _errors.push_back(std::move(error));
    _errorsTotal++;
    if (_errors.size() > MOST_KEPT) _errors.erase(_errors.begin());
@@ -359,26 +364,34 @@ int Script::resume(lua_State* thread, int arguments) {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
+ScriptError Script::unreadable(const char* said, const std::string& file) {
+   ScriptError error{file, 0, said ? said : "can't be read"};
+   // (the file's name may be cut short, and have colons of its own: the first number between two of them's the line)
+   for (size_t colon = error.message.find(':'); colon != std::string::npos; colon = error.message.find(':', colon + 1)) {
+      char* end = nullptr;
+      const long line = std::strtol(error.message.c_str() + colon + 1, &end, 10);
+      if (line <= 0 || !end || *end != ':') continue;
+      error.line = (int)line;
+      error.message = std::string(end[1] == ' ' ? end + 2 : end + 1);
+      break;
+   }
+   return error;
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+std::optional<ScriptError> Script::check(std::string_view text, const std::string& file) {
+   const std::unique_ptr<lua_State, decltype(&lua_close)> lua(luaL_newstate(), lua_close);
+   if (!lua || luaL_loadbufferx(lua.get(), text.data(), text.size(), ("@" + file).c_str(), "t") == LUA_OK) return std::nullopt;
+   return unreadable(lua_tostring(lua.get(), -1), file);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
 bool Script::load(std::string_view text, const std::string& file, bool prelude) {
    if (prelude) _preludes.push_back(file);
    lua_State* thread = lua_newthread(_lua);
    bool fine = false;
    if (luaL_loadbufferx(thread, text.data(), text.size(), ("@" + file).c_str(), "t") != LUA_OK) {
-      // ("file:line: what's wrong", with the file cut short if it's long)
-      failed(thread);
-      ScriptError& error = _errors.back();
-      error.file = file;
-      size_t colon = error.message.find(':');
-      while (colon != std::string::npos) {
-         char* end = nullptr;
-         const long line = std::strtol(error.message.c_str() + colon + 1, &end, 10);
-         if (line > 0 && end && *end == ':') {
-            error.line = (int)line;
-            error.message = end[1] == ' ' ? end + 2 : end + 1;
-            break;
-         }
-         colon = error.message.find(':', colon + 1);
-      }
+      keep(unreadable(lua_tostring(thread, -1), file));
    } else fine = resume(thread, 0) == LUA_OK;
    lua_pop(_lua, 1);
    return fine;
