@@ -16,6 +16,9 @@ namespace ReyEngine::Physics3D {
       float density = 1000;            //kilograms a cubic metre (water; concrete is about 2400)
       float friction = 0.6f;           //against another, the two's geometric mean is used; against the level, this
       float restitution = 0.1f;        //how much of a hit's speed it bounces back with (the larger of the two's)
+      /// metres: how much it resists rolling (and spinning on the spot) where it touches: the push there times this is the
+      /// most torque it's slowed by. 0: a ball rolls on for ever; its radius or so: it hardly rolls. (Of two, the larger.)
+      float rolling = 0;
       V3 velocity;                     //metres a second
       V3 angularVelocity;              //radians a second, about a world axis through its centre of mass
       uint64_t tag = 0;                //anything the game likes
@@ -88,7 +91,7 @@ namespace ReyEngine::Physics3D {
       V3 position;                     //its centre of mass
       Quat orientation;
       V3 velocity, angularVelocity;
-      float friction = 0.6f, restitution = 0.1f;
+      float friction = 0.6f, restitution = 0.1f, rolling = 0;
       bool asleep = false;             //(a kinematic one: not moved this step)
       float stillFor = 0;              //seconds it's been nearly still
       bool kinematic = false;
@@ -168,6 +171,8 @@ namespace ReyEngine::Physics3D {
       [[nodiscard]] size_t awakeCount() const;
 
       /// set going (it wakes)
+      /// what it's like to touch, from now on (BodyDef's): what it's on or about to land on may matter as much as it
+      bool setContact(BodyId id, float friction, float restitution, float rolling);
       bool setVelocity(BodyId id, const V3& velocity, const V3& angularVelocity);
       /// An impulse (newton seconds) at a point of it, in the world: it wakes. Unless wake is false: then it's given only
       /// to a body that's awake, and doesn't keep it awake (a vehicle's springs, holding it up, mustn't stop it sleeping).
@@ -239,7 +244,8 @@ namespace ReyEngine::Physics3D {
          Key key;
          int a = -1, b = -1;     //indices into _bodies (-1: the static world)
          V3 normal;
-         float friction = 0, restitution = 0;
+         float friction = 0, restitution = 0, rolling = 0;
+         V3 rollingImpulse;      //turning b (and a the other way)
          uint32_t first = 0, count = 0;
          ContactManifold found;
       };

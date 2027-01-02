@@ -236,6 +236,35 @@ int main(){
       CHECK(near(s, 0.5 * 9.81 * (std::sin(40 * PI / 180) - mu * std::cos(40 * PI / 180)) * 4, 0.3));
       CHECK(near(slide(10 * PI / 180, 0), 0.5 * 9.81 * std::sin(10 * PI / 180) * 4, 0.15)); //(without friction, anything slides)
    }
+   {  // rolling: a ball on a slope rolls off it, unless it resists by more than the slope's tangent of its radius; on the
+      // flat it's stopped, where one that doesn't resist goes on. What it's like to touch can change as it goes.
+      constexpr float R = 0.1f;
+      auto roll = [=](float angle, float rolling, float speed, bool later = false){
+         PhysicsWorld3D world;
+         world.addStaticMesh(slope(angle));
+         RigidBodies3D bodies(&world);
+         const Mat3 r = Quat::axisAngle({0, 0, 1}, angle).matrix();
+         const V3 at = r * V3(0, R, 0);
+         BodyDef def;
+         def.parts.push_back(*ConvexHull3D::capsule(at - V3(0, 0, 0.001f), at + V3(0, 0, 0.001f), R, 16));
+         def.friction = 0.9f;
+         def.rolling = later ? 0 : rolling;
+         def.velocity = r * V3(speed, 0, 0);
+         def.angularVelocity = V3(0, 0, -speed / R);
+         const BodyId id = bodies.add(def);
+         if (later) CHECK(bodies.setContact(id, 0.9f, 0.1f, rolling));
+         run(bodies, 2);
+         return (bodies.find(id)->position - at).magnitude();
+      };
+      const float a = 20 * PI / 180; //(its tangent: 0.36)
+      CHECK(roll(a, 0, 0) > 2);
+      CHECK(roll(a, 0.6f * R, 0) < 0.02f);
+      // (its flats, as it's a hull of many sides, slow even the free one a little: fast enough that they hardly matter)
+      const float free = roll(0, 0, 4), held = roll(0, 0.5f * R, 2); //held: v² 1.4 / g, 0.57 m
+      CHECK(free > 4);
+      CHECK(near(held, 0.57, 0.2));
+      CHECK(near(roll(0, 0.5f * R, 2, true), held, 0.01));
+   }
    {  // bouncing: back up to restitution² of the height it fell (less a little for the air)
       for (float e : {0.f, 0.5f, 0.8f}) {
          PhysicsWorld3D world;

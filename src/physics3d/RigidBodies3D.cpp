@@ -105,6 +105,7 @@ BodyId RigidBodies3D::add(const BodyDef& def) {
    body.velocity = def.velocity;
    body.angularVelocity = def.angularVelocity;
    body.friction = def.friction;
+   body.rolling = def.rolling;
    body.ridesOver = def.ridesOver;
    body.restitution = def.restitution;
    refresh(body);
@@ -163,6 +164,17 @@ void RigidBodies3D::wake(BodyId id) {
 
 void RigidBodies3D::wake(const Aabb& region) {
    for (size_t i = 0; i < _bodies.size(); i++) if (_bodies[i].bounds.grown(_settings.contactMargin).overlaps(region)) wakeAt(i);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+bool RigidBodies3D::setContact(BodyId id, float friction, float restitution, float rolling) {
+   const int i = indexOf(id);
+   if (i < 0) return false;
+   RigidBody3D& b = _bodies[(size_t)i];
+   b.friction = friction;
+   b.restitution = restitution;
+   b.rolling = rolling;
+   return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -643,6 +655,7 @@ void RigidBodies3D::addManifold(const Key& key, int a, int b, const ContactManif
    m.normal = found.normal;
    m.friction = A ? std::sqrt(A->friction * B.friction) : B.friction;
    m.restitution = A ? std::max(A->restitution, B.restitution) : B.restitution;
+   m.rolling = A ? std::max(A->rolling, B.rolling) : B.rolling;
    m.first = (uint32_t)_points.size();
    m.found = found;
    auto cached = std::lower_bound(_cache.begin(), _cache.end(), key, [](const Cached& c, const Key& k){return c.key < k;});
@@ -722,7 +735,7 @@ void RigidBodies3D::solve() {
    }
    for (int iteration = 0; iteration < _settings.iterations; iteration++) {
       solveJoints();
-      for (const Manifold& m : _manifolds) {
+      for (Manifold& m : _manifolds) {
          // friction, no more than the normal push allows (a circle of it)
          for (uint32_t i = 0; i < m.count; i++) {
             Point& p = _points[m.first + i];
@@ -746,6 +759,26 @@ void RigidBodies3D::solve() {
             const float old = p.normalImpulse;
             p.normalImpulse = std::max(0.f, old + p.normalMass * (p.minSpeed - vn));
             apply(m, p, m.normal * (p.normalImpulse - old));
+         }
+         // rolling: held back, no harder than the normal push allows
+         if (m.rolling > 0) {
+            RigidBody3D& B = _bodies[(size_t)m.b];
+            RigidBody3D* A = m.a < 0 ? nullptr : &_bodies[(size_t)m.a];
+            const V3 turning = B.angularVelocity - (A ? A->angularVelocity : V3());
+            const float speed = turning.magnitude();
+            if (speed < 1e-6f) continue;
+            const V3 axis = turning / speed;
+            const float eases = (B.invInertiaWorld * axis).dot(axis) + (A ? (A->invInertiaWorld * axis).dot(axis) : 0);
+            if (!(eases > 0)) continue;
+            float pushed = 0;
+            for (uint32_t i = 0; i < m.count; i++) pushed += _points[m.first + i].normalImpulse;
+            const V3 old = m.rollingImpulse;
+            V3 now = old - turning / eases;
+            const float limit = m.rolling * pushed, size = now.magnitude();
+            if (size > limit) now = now * (limit / size);
+            m.rollingImpulse = now;
+            B.angularVelocity += B.invInertiaWorld * (now - old);
+            if (A) A->angularVelocity -= A->invInertiaWorld * (now - old);
          }
       }
    }
