@@ -113,6 +113,28 @@ int main(){
       }
       CHECK(in > 500 && out > 500);
    }
+   {  // somewhere to keep clear of: gone round, if there's room to; the way just as good without it
+      PhysicsWorld3D open;
+      open.addStaticBox(Aabb({-20, -1, -20}, {20, 0, 20}));
+      const NavGrid3D flat(open);
+      const auto off = [](const std::vector<V3>& way){
+         float nearest = 1e9f;
+         for (size_t i = 1; i < way.size(); i++) {
+            for (int k = 0; k <= 50; k++) nearest = std::min(nearest, (way[i - 1] + (way[i] - way[i - 1]) * ((float)k / 50)).magnitude());
+         }
+         return nearest;
+      };
+      const auto straight = flat.path({-12, 0, 0}, {12, 0, 0}), round = flat.path({-12, 0, 0}, {12, 0, 0}, 40000, {{0, 0, 0}, 6, 8});
+      CHECK(straight && straight->size() == 2 && off(*straight) < 0.5f);
+      CHECK(round && off(*round) > 3);
+      // no way onto what stands by itself; then a slab beside it makes a step up to it, and there is
+      open.addStaticBox(Aabb({4, 0, 4}, {7, 0.8f, 7}));
+      NavGrid3D crate(open);
+      CHECK(!crate.path({0, 0, 0}, {5.5f, 0.8f, 5.5f}));
+      open.addStaticBox(Aabb({2, 0, 4}, {4, 0.4f, 7}));
+      crate.rebuild(Aabb({2, 0, 4}, {4, 0.4f, 7}));
+      CHECK(crate.path({0, 0, 0}, {5.5f, 0.8f, 5.5f}).has_value());
+   }
    {  // the wall's right half knocked down and that bit remapped: now there's a straight way through
       level.world.remove(level.wallRight);
       grid.rebuild(Aabb({1, 0, -0.2f}, {10, 3, 0.2f}));

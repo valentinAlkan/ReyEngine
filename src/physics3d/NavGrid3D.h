@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <span>
 #include <optional>
 #include <vector>
 #include "PhysicsWorld3D.h"
@@ -15,6 +16,9 @@ namespace ReyEngine::Physics3D {
       uint32_t mask = ALL_LAYERS;    //what's solid to it
       Aabb bounds;                   //where to map (empty: all the world's static colliders)
    };
+
+   /// Somewhere a way's to keep clear of, if it can: a metre walked at it costs so many more, less the further off (none at radius)
+   struct NavAvoid {V3 at; float radius = 0, cost = 0;};
 
    /// A cell of the grid: a column (x and z) and which floor in it, from the top.
    using NavCell = uint32_t;
@@ -42,8 +46,9 @@ namespace ReyEngine::Physics3D {
          Aabb area;
          size_t nx = 0, nz = 0;
          std::vector<Column> columns;
+         std::vector<NavCell> joined;  //(which are walked between: see _joined)
       };
-      [[nodiscard]] Map map() const {return {_settings, _area, _nx, _nz, _columns};}
+      [[nodiscard]] Map map() const {return {_settings, _area, _nx, _nz, _columns, _joined};}
       /// A world the same as the one the map was of: its static colliders all the same, as it's for the caller to know (of
       /// another size altogether, it's mapped afresh).
       NavGrid3D(const PhysicsWorld3D& world, const Map& map);
@@ -71,8 +76,8 @@ namespace ReyEngine::Physics3D {
       /// (the grid's cells have room for it at their middles; a line between them can pass nearer a corner)
       [[nodiscard]] bool walkableLine(const V3& from, const V3& to) const;
       /// A way from one point to another (feet positions, from's first, to's last, corners between), walking: none if
-      /// either's off the grid or there's no way (searching no more than maxCells cells).
-      [[nodiscard]] std::optional<std::vector<V3>> path(const V3& from, const V3& to, size_t maxCells = 40000) const;
+      /// either's off the grid or there's no way (searching no more than maxCells cells). Going round what it's to avoid, if it can.
+      [[nodiscard]] std::optional<std::vector<V3>> path(const V3& from, const V3& to, size_t maxCells = 40000, const NavAvoid& avoid = {}) const;
    private:
       /// the same, whether there's room at a point of a cell asked of room(cell, feet)
       template <typename Room>
@@ -84,6 +89,12 @@ namespace ReyEngine::Physics3D {
          std::vector<Crossing> crossings;
       };
       void buildColumn(size_t x, size_t z, Scratch& scratch);
+      /// Which cells may be walked between: each cell's linked on to one of its lot, down to the lot's first (those of two lots
+      /// never can be). Kept as the world changes by joining only: ones cut off since may still share a lot (a search finds out).
+      std::vector<NavCell> _joined;
+      void joinAll();
+      void join(size_t column, std::span<const std::array<int, 2>> ways);
+      [[nodiscard]] NavCell joinedTo(NavCell cell) const;
       [[nodiscard]] NavCell cellOf(size_t x, size_t z, size_t floor) const {return (NavCell)((z * _nx + x) * MAX_FLOORS + floor);}
       [[nodiscard]] float yOf(NavCell cell) const {return _columns[cell / MAX_FLOORS].y[cell % MAX_FLOORS];}
       [[nodiscard]] bool exists(NavCell cell) const {return cell != NO_CELL && cell / MAX_FLOORS < _columns.size() && cell % MAX_FLOORS < _columns[cell / MAX_FLOORS].count;}

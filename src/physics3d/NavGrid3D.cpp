@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <functional>
@@ -18,7 +20,16 @@ namespace {
    constexpr float SQRT2 = 1.41421356f;
    constexpr std::array<std::array<int, 2>, 8> AROUND{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}};
 
-   using Open = std::pair<float, NavCell>;
+   /// What's left of the way's reckoned this much longer than it could be: fewer cells looked through (a third or so), for a way
+   /// that could be that much longer than the shortest, though it hardly ever is.
+   constexpr float LEAN = 1.15f;
+   /// a cell to look on from: the cheapest way's cost through it, and how much of that's still estimated (ties: the nearest the
+   /// goal first, so open ground's crossed straight rather than all of it looked over; then the lower cell, the same every time)
+   struct Open {
+      float total, left;
+      NavCell cell;
+      bool operator>(const Open& o) const {return std::tie(total, left, cell) > std::tie(o.total, o.left, o.cell);}
+   };
 
    /// The cells a search has reached, by cell: a table with open addressing, never more than half full, emptied by
    /// counting on (a map's allocation for each cell was most of a long search).
@@ -58,6 +69,16 @@ namespace {
       uint32_t _bits = 12, _search = 0;
       size_t _used = 0;
    };
+
+   /// whether straight from one of a way's cells to a later one goes nearer a point than the way itself does (by over half a metre)
+   bool passesNearer(const std::vector<V3>& cells, size_t from, size_t to, const V3& p) {
+      const auto off = [&](const V3& a){return std::sqrt((a.x - p.x) * (a.x - p.x) + (a.z - p.z) * (a.z - p.z));};
+      float nearest = std::numeric_limits<float>::max();
+      for (size_t k = from; k <= to; k++) nearest = std::min(nearest, off(cells[k]));
+      const float dx = cells[to].x - cells[from].x, dz = cells[to].z - cells[from].z, length = dx * dx + dz * dz;
+      const float t = length > 0 ? std::clamp(((p.x - cells[from].x) * dx + (p.z - cells[from].z) * dz) / length, 0.f, 1.f) : 0.f;
+      return off({cells[from].x + dx * t, 0, cells[from].z + dz * t}) < nearest - 0.5f;
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -78,6 +99,7 @@ NavGrid3D::NavGrid3D(const PhysicsWorld3D& world, const Map& map)
 , _nz(map.nz)
 , _walkableY(ReyEngine::DMath::cos(map.settings.maxSlopeDegrees * 3.14159265f / 180))
 , _columns(map.columns)
+, _joined(map.joined)
 {
    const Aabb area = _settings.bounds.empty() ? _world.bounds() : _settings.bounds;
    if (!(area.lo == _area.lo) || !(area.hi == _area.hi)) rebuild();
@@ -101,6 +123,7 @@ void NavGrid3D::rebuild() {
       Scratch scratch;
       for (size_t x = 0; x < _nx; x++) buildColumn(x, z, scratch);
    });
+   joinAll();
 }
 
 void NavGrid3D::rebuild(const Aabb& region) {
@@ -123,6 +146,38 @@ void NavGrid3D::rebuild(const std::vector<Aabb>& regions) {
    columns.erase(std::unique(columns.begin(), columns.end()), columns.end());
    Scratch scratch;
    for (size_t k : columns) buildColumn(k % _nx, k / _nx, scratch);
+   for (size_t k : columns) join(k, AROUND);
+}
+
+/////////////////////////////////////////////////////////////////////////////////////////
+void NavGrid3D::joinAll() {
+   _joined.resize(_columns.size() * MAX_FLOORS);
+   std::iota(_joined.begin(), _joined.end(), 0u);
+   // (each pair of columns once: the other four ways are their neighbours')
+   constexpr std::array<std::array<int, 2>, 4> HALF{{{1, 0}, {0, 1}, {1, 1}, {-1, 1}}};
+   for (size_t k = 0; k < _columns.size(); k++) if (_columns[k].count) join(k, HALF);
+}
+
+NavCell NavGrid3D::joinedTo(NavCell cell) const {
+   while (_joined[cell] != cell) cell = _joined[cell];
+   return cell;
+}
+
+void NavGrid3D::join(size_t column, std::span<const std::array<int, 2>> ways) {
+   const auto root = [this](NavCell c){
+      while (_joined[c] != c) c = _joined[c] = _joined[_joined[c]];
+      return c;
+   };
+   const long x = (long)(column % _nx), z = (long)(column / _nx);
+   for (size_t f = 0; f < _columns[column].count; f++) {
+      const NavCell cell = (NavCell)(column * MAX_FLOORS + f);
+      for (const auto& [dx, dz] : ways) {
+         const NavCell n = floorNear(x + dx, z + dz, yOf(cell), _settings.stepHeight);
+         if (n == NO_CELL) continue;
+         const NavCell a = root(cell), b = root(n);
+         if (a != b) _joined[std::max(a, b)] = std::min(a, b);
+      }
+   }
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
@@ -284,7 +339,7 @@ bool NavGrid3D::walkableLine(const V3& from, const V3& to, const Room& room) con
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, size_t maxCells) const {
+std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, size_t maxCells, const NavAvoid& avoid) const {
    NavCell start = cellAt(from);
    if (start == NO_CELL) start = nearest(from, _settings.cell * 2);
    NavCell goal = cellAt(to);
@@ -295,27 +350,29 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
    auto estimate = [&](NavCell c){
       const V3 p = floorOf(c);
       const float dx = std::fabs(p.x - g.x), dz = std::fabs(p.z - g.z);
-      return std::max(dx, dz) + (SQRT2 - 1) * std::min(dx, dz);
+      return (std::max(dx, dz) + (SQRT2 - 1) * std::min(dx, dz)) * LEAN;
    };
    // (each thread's own, kept from one search to the next)
    thread_local SearchedCells seen;
    thread_local std::vector<Open> open; //a heap (ties: the lower cell first, so it's the same every time)
+   if (joinedTo(start) != joinedTo(goal)) return std::nullopt; //(shut off from each other: not looked for all over)
    seen.clear();
    open.clear();
-   const auto push = [&](float f, NavCell c){
-      open.emplace_back(f, c);
+   const auto push = [&](float cost, NavCell c){
+      const float left = estimate(c);
+      open.push_back({cost + left, left, c});
       std::push_heap(open.begin(), open.end(), std::greater<>());
    };
    seen.at(start) = {0, NO_CELL};
-   push(estimate(start), start);
+   push(0, start);
    size_t expanded = 0;
    bool found = false;
    while (!open.empty()) {
-      const auto [f, cell] = open.front();
+      const auto [f, left, cell] = open.front();
       std::pop_heap(open.begin(), open.end(), std::greater<>());
       open.pop_back();
       const float cost = seen.at(cell).cost;
-      if (f > cost + estimate(cell) + 1e-4f) continue; //(a stale entry: it's been reached more cheaply since)
+      if (f > cost + left + 1e-4f) continue; //(a stale entry: it's been reached more cheaply since)
       if (cell == goal) {found = true; break;}
       if (++expanded > maxCells) break;
       // (as neighbours() has them, each side's floor looked up once: the four sides come before the corners)
@@ -330,11 +387,17 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
          const NavCell n = floorNear(x + dx, z + dz, y, _settings.stepHeight);
          if (n == NO_CELL) continue;
          if (!corner) side[k] = true;
-         const float c = cost + ((corner ? SQRT2 : 1.f) * _settings.cell + std::fabs(yOf(n) - y));
+         const float across = (corner ? SQRT2 : 1.f) * _settings.cell;
+         float c = cost + (across + std::fabs(yOf(n) - y));
+         if (avoid.radius > 0) {
+            const V3 p = floorOf(n);
+            const float ax = p.x - avoid.at.x, az = p.z - avoid.at.z, off = std::sqrt(ax * ax + az * az);
+            if (off < avoid.radius) c += across * avoid.cost * (1 - off / avoid.radius);
+         }
          SearchedCells::Node& node = seen.at(n);
          if (node.cost <= c) continue;
          node = {c, cell};
-         push(c + estimate(n), n);
+         push(c, n);
       }
    }
    if (!found) return std::nullopt;
@@ -361,8 +424,22 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
    std::vector<V3> pulled{cells.front()};
    size_t i = 0;
    while (i + 1 < cells.size()) {
-      size_t j = i + 1;
-      while (j + 1 < cells.size() && walkableLine(cells[i], cells[j + 1], room)) j++;
+      // (further and further on, twice as far each time, till it can't; then back between the last two: each line looked at
+      // goes all the way from the corner, so looking at every cell's would be the square of the way's length)
+      const auto straight = [&](size_t to){
+         return walkableLine(cells[i], cells[to], room) && !(avoid.radius > 0 && passesNearer(cells, i, to, avoid.at));
+      };
+      size_t j = i + 1, cannot = cells.size();
+      for (size_t on = 1; j + 1 < cells.size(); on *= 2) {
+         const size_t to = std::min(j + on, cells.size() - 1);
+         if (!straight(to)) {cannot = to; break;}
+         j = to;
+      }
+      while (j + 1 < cannot && cannot < cells.size()) {
+         const size_t middle = (j + cannot) / 2;
+         if (straight(middle)) j = middle;
+         else cannot = middle;
+      }
       pulled.push_back(cells[j]);
       i = j;
    }
