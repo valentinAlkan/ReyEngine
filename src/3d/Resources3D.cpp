@@ -201,12 +201,17 @@ ReyMaterial::~ReyMaterial() {
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////
-void ReyMaterial::setTiledTexture(const std::shared_ptr<ReyTexture>& texture) {
+void ReyMaterial::setTiledTexture(const std::shared_ptr<ReyTexture>& texture, bool sharp) {
    setTexture(texture);
    if (!texture || !*texture) return;
    auto& map = _material.maps[MATERIAL_MAP_DIFFUSE].texture;
    GenTextureMipmaps(&map);
    SetTextureWrap(map, TEXTURE_WRAP_REPEAT);
+   if (sharp) {
+      rlTextureParameters(map.id, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
+      rlTextureParameters(map.id, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR);
+      return;
+   }
    SetTextureFilter(map, TEXTURE_FILTER_TRILINEAR);
    SetTextureFilter(map, TEXTURE_FILTER_ANISOTROPIC_8X);
 }

@@ -76,8 +76,9 @@ namespace ReyEngine {
       ~ReyMaterial();
       void setColor(const ColorRGBA& color){_material.maps[MATERIAL_MAP_DIFFUSE].color = (Color)color;}
       [[nodiscard]] ColorRGBA getColor() const {return _material.maps[MATERIAL_MAP_DIFFUSE].color;}
-      /// Supply a repeating, mipmapped diffuse texture. The texture may be shared with other materials.
-      void setTiledTexture(const std::shared_ptr<ReyTexture>& texture);
+      /// Supply a repeating, mipmapped diffuse texture. The texture may be shared with other materials. Sharp: its texels
+      /// seen as squares close up (its mipmaps blended further off).
+      void setTiledTexture(const std::shared_ptr<ReyTexture>& texture, bool sharp = false);
       void setFinish(float strength, float roughness);
       void setTexture(const std::shared_ptr<ReyTexture>& texture);
       [[nodiscard]] const std::shared_ptr<ReyTexture>& getTexture() const {return _texture;}
