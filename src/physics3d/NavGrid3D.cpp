@@ -35,7 +35,7 @@ namespace {
    /// counting on (a map's allocation for each cell was most of a long search).
    class SearchedCells {
    public:
-      struct Node {float cost = std::numeric_limits<float>::max(); NavCell from = NO_CELL;};
+      struct Node {float cost = std::numeric_limits<float>::max(); NavCell from = NO_CELL; bool done = false;};
       void clear() {
          _used = 0;
          if (++_search == 0) {
@@ -371,8 +371,10 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
       const auto [f, left, cell] = open.front();
       std::pop_heap(open.begin(), open.end(), std::greater<>());
       open.pop_back();
-      const float cost = seen.at(cell).cost;
-      if (f > cost + left + 1e-4f) continue; //(a stale entry: it's been reached more cheaply since)
+      SearchedCells::Node& reached = seen.at(cell);
+      if (reached.done) continue; //(a stale entry: looked on from already, reached more cheaply)
+      reached.done = true; //(once each: leaning, one may turn out to be nearer after all, but by no more than the lean)
+      const float cost = reached.cost;
       if (cell == goal) {found = true; break;}
       if (++expanded > maxCells) break;
       // (as neighbours() has them, each side's floor looked up once: the four sides come before the corners)
@@ -395,7 +397,7 @@ std::optional<std::vector<V3>> NavGrid3D::path(const V3& from, const V3& to, siz
             if (off < avoid.radius) c += across * avoid.cost * (1 - off / avoid.radius);
          }
          SearchedCells::Node& node = seen.at(n);
-         if (node.cost <= c) continue;
+         if (node.done || node.cost <= c) continue;
          node = {c, cell};
          push(c, n);
       }
